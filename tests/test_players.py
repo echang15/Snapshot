@@ -112,3 +112,14 @@ def test_records_from_the_first_version_are_kept(tmp_path):
     for _ in range(2):  # upgrading twice must be harmless
         best = Store(path).player(1, "camera")["best"]["timed"]
         assert best == [{"goalie": "pro", "spot": "slot", "score": 700}, {"goalie": "pro", "spot": "front", "score": 500}]
+
+
+def test_custom_difficulties_have_their_own_records(store):
+    p = store.add("Ann")
+    for goalie, score in [("custom-70-1-1-3-50", 900), ("custom-75-1-1-3-50", 400), ("beginner", 300)]:
+        store.add_round(p, {**SETUP, "goalie": goalie, "mode": "timed", "score": score, "goals": 2, "shots": 5})
+    assert {b["goalie"]: b["score"] for b in store.player(p, "camera")["best"]["timed"]} == {
+        "custom-70-1-1-3-50": 900, "custom-75-1-1-3-50": 400, "beginner": 300}
+    for bad in ("custom", "custom-70-0-1-3-50", "custom-70-1-1-3-50x", "", None, 3):
+        with pytest.raises(Invalid):
+            store.add_round(p, {**SETUP, "goalie": bad, "mode": "timed", "score": 1, "goals": 1, "shots": 1})

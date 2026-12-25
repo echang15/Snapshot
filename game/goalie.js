@@ -52,13 +52,12 @@ export class Goalie {
       upperGlove: [k.glove.shoulder, k.glove.elbow], foreGlove: [k.glove.elbow, k.glove.wrist] };
   }
 
-  /** look: point the goalie watches, relative to him. */
-  /** x, z: where he stands in the room. */
+  /** x, z: where he stands in the room. look: the point he watches, in the room. */
   update(pose, x, z, time, look) {
     const P = this.part, b = pose.butterfly;
     const breath = Math.sin(time * 1.7) * 0.004 * (1 - b);
     x += pose.x;
-    this.group.position.set(x, 0, z);
+    this.group.position.set(x, 0, z); this.group.scale.setScalar(pose.size);
     // Small restless movements while he waits. Under a centimetre, so they never matter to a result.
     const sway = (f, p) => Math.sin(time * f + p) * 0.007 * (1 - b);
     pose = { ...pose, glove: [pose.glove[0] + sway(1.3, 0), pose.glove[1] + sway(2.1, 1)], blocker: [pose.blocker[0] + sway(1.1, 2), pose.blocker[1] + sway(1.8, 3)] };
@@ -80,7 +79,7 @@ export class Goalie {
 
     P.collar.position.set(k.neck[0], k.neck[1] + breath * 0.5, k.neck[2]); P.collar.rotation.x = 0.12;
     P.mask.position.set(0, k.head[1] + breath, k.head[2]);
-    const eye = new THREE.Vector3(x, k.head[1], z + k.head[2]);
+    const eye = new THREE.Vector3(x, k.head[1] * pose.size, z + k.head[2]);
     const aim = look ? look.clone().sub(eye) : new THREE.Vector3(0, -1, 4.5);
     const yaw = THREE.MathUtils.clamp(Math.atan2(aim.x, Math.max(aim.z, 0.4)), -0.55, 0.55), pitch = THREE.MathUtils.clamp(Math.atan2(-aim.y, Math.hypot(aim.x, Math.max(aim.z, 0.4))), -0.2, 0.34);
     this.yaw = THREE.MathUtils.lerp(this.yaw ?? yaw, yaw, 0.25); this.pitch = THREE.MathUtils.lerp(this.pitch ?? pitch, pitch, 0.25);

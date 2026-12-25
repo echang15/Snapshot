@@ -117,20 +117,37 @@ class Impact:
 def speed_from_tarp_camera(t, seen, eye, impact, venue):
     """Speed from one camera. Returns (launch speed, average speed) or None.
 
-    The puck flies from a known spot to a known impact point, so its path is known. Each sighting is
+    The puck goes from a known spot to a known impact point, so its path is known. Each sighting is
     a line from the camera; where that line meets the path says how far from the tarp the puck was.
+    A puck that arrives at floor level either flew in an arc or slid. Whichever path passes closer
+    to the sightings is the one it took.
     """
     if eye is None or len(t) < 4:
         return None
+    seen, t = np.asarray(seen), np.asarray(t) - t[-1]
+    fits = [_fit_path(t, seen, eye, impact, venue, 9.81)]
+    if impact.y < 0.06:
+        fits.append(_fit_path(t, seen, eye, impact, venue, 0.0))
+    fits = [f for f in fits if f]
+    if not fits:
+        return None
+    miss, launch, average = min(fits)
+    return (launch, average) if miss < MAX_MISS else None  # it bounced or was deflected: no honest answer
+
+
+MAX_MISS = 0.12  # m between the sightings and the path
+
+
+def _fit_path(t, seen, eye, impact, venue, g):
+    """Fits the flight time for a path under gravity g (0: sliding). Returns (miss, launch speed, average speed)."""
     start = np.array([venue["puck_x"], 0.0127, venue["puck_to_tarp"]])
     end = np.array([impact.x, impact.y, 0.0])
     path, D = start - end, venue["puck_to_tarp"]
     rays = np.column_stack([seen, np.zeros(len(seen))]) - eye
     rays /= np.linalg.norm(rays, axis=1)[:, None]
-    t = np.asarray(t) - t[-1]
     T, u = 0.2, np.zeros(len(t))  # flight time; u: fraction of the way back from the tarp
-    for _ in range(8):
-        sag = 4.905 * T ** 2 * u * (1 - u)  # how far gravity's arc rises above the straight line
+    for _ in range(12):
+        sag = g / 2 * T ** 2 * u * (1 - u)  # how far gravity's arc rises above the straight line
         w = end + np.column_stack([0 * u, sag, 0 * u]) - eye
         # Closest point on the path to each ray: remove the along-ray part, then least squares.
         pp = path - (rays @ path)[:, None] * rays
@@ -145,8 +162,9 @@ def speed_from_tarp_camera(t, seen, eye, impact, venue):
         T = float(np.clip(-1 / b, 0.05, 1.5))
     if np.ptp(u[ok]) * D < 0.35 or rms * D > 0.05:
         return None
-    launch = hypot(path[0] / T, D / T, (end[1] - start[1]) / T + 4.905 * T)
-    return launch, float(np.linalg.norm(path)) / T
+    miss = float(np.sqrt(np.mean(np.sum((pp * u[:, None] + ww)[ok] ** 2, axis=1))))
+    launch = hypot(path[0] / T, D / T, (end[1] - start[1]) / T + g / 2 * T)
+    return miss, launch, float(np.linalg.norm(path)) / T
 
 
 @dataclass
@@ -281,8 +299,10 @@ class TarpTracker:
         step = np.hypot(*np.diff(p, axis=0).T) / np.diff(t)
         # Once it has hit, the puck is on the tarp and slow. In flight, perspective makes it look
         # fast. So the impact lies just before the trailing run of slow steps.
+        # A gentle shot looks slow even in flight, so for those "slow" is relative.
+        slow = min(SLOW, 0.6 * np.percentile(step, 75))
         k = len(t) - 1
-        while k > 0 and step[k - 1] < SLOW:
+        while k > 0 and step[k - 1] < slow:
             k -= 1
         if k < 2 or len(t) - k < 3:
             return None

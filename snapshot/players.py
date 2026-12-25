@@ -1,6 +1,7 @@
 """Players, their shots and their records, in data/snapshot.db."""
 import csv
 import io
+import re
 import sqlite3
 from datetime import datetime, timezone
 from itertools import groupby
@@ -25,7 +26,8 @@ CREATE INDEX IF NOT EXISTS rounds_by_player ON rounds(player_id, source);
 SOURCES = {"camera", "mouse", "synthetic", "replay"}
 MODES, RESULTS = {"free", "timed", "shootout", "rush"}, {"goal", "save", "post", "miss"}
 SCORED = ("timed", "shootout", "rush")  # modes that end with a score; free shoot counts goal streaks
-GOALIES = {"youth", "junior", "college", "pro"}
+# A preset, or custom-<size>-<reactions>-<quickness>-<positioning>-<skating speed>. See DIALS in game/sim.js.
+GOALIE = re.compile(r"beginner|kids|youth|junior|college|pro|custom-(\d{2,3})(-([1-9]|10)){3}-(\d{2,3})")
 SPOTS = {"front", "slot", "highSlot", "leftCircle", "rightCircle", "leftPoint", "rightPoint", "rush"}
 # Early versions stored only a distance, always straight out from the net.
 OLD_SPOTS = "CASE distance WHEN 25 THEN 'slot' WHEN 35 THEN 'highSlot' ELSE 'front' END"
@@ -95,8 +97,10 @@ class Store:
             self.db.execute("DELETE FROM players WHERE id = ?", (player_id,))
 
     def _insert(self, table, player_id, d, extra):
+        if not isinstance(d.get("goalie"), str) or not GOALIE.fullmatch(d["goalie"]):
+            raise Invalid("Bad goalie")
         row = {"player_id": player_id, "time": now(), "source": choice(d, "source", SOURCES), "mode": choice(d, "mode", MODES),
-               "goalie": choice(d, "goalie", GOALIES), "distance": int(number(d, "distance", 1, 200)),
+               "goalie": d["goalie"], "distance": int(number(d, "distance", 1, 200)),
                "spot": choice(d, "spot", SPOTS), **extra}
         try:
             with self.db:

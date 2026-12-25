@@ -17,7 +17,7 @@ The detailed goalie needs a computer with a real graphics card for smooth motion
     python -m snapshot synthetic    # simulated camera footage through the real tracker
 
 Move the mouse to the top edge for the menu. Keys: `P` players, `N` next player, `1` free shoot, `2` 60 seconds,
-`3` shootout, `4` rush, `S`/`A` next/previous shooting spot, `Space` start a rush early, `G` goalie level, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
+`3` shootout, `4` rush, `S`/`A` next/previous shooting spot, `Space` start a rush early, `G` difficulty, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
 
 ## Shooting spots and modes
 
@@ -38,6 +38,22 @@ Put a puck on the pad during the countdown, watch the goalie, and shoot once at 
 follows your sideways moves a little late, and opens his legs when he pushes across. An attempt ends about 19 ft
 from the net, because the tarp itself is 15 ft away.
 
+## Difficulty
+
+Press `G`. Pick a preset (Beginner, Kids, Youth, High school, College, Pro) or move the sliders:
+
+| Slider | What it changes |
+|---|---|
+| Goalie size | Smaller leaves more net open |
+| Reactions | How soon he moves after the shot |
+| Quickness | How fast his hands, legs and feet are |
+| Positioning | How well he covers the angle, reads the shot and follows you across |
+| Your skating speed | How fast you come in, in shootout and rush |
+
+The panel estimates how many shots he will stop at your usual speed. Each player keeps their own difficulty, and it changes
+by itself when you switch players. For a young player start with Beginner: a slow shot gives any goalie much more time,
+so even Youth stops most shots under 30 mph. Shots slower than `min_speed_mph` (10) are scored without a speed.
+
 ## Players and records
 
 Press `P` to add players and see everyone's records, and `N` to hand over between turns. Each player has:
@@ -46,7 +62,7 @@ Press `P` to add players and see everyone's records, and `N` to hand over betwee
 - **Free shoot best:** the longest run of goals in a row.
 - **60 seconds, shootout and rush bests:** the highest score in each.
 
-These are kept separately for each goalie level, and for each spot where you choose one, because a streak against a Youth goalie isn't
+These are kept separately for each difficulty (every slider combination counts as its own), and for each spot where you choose one, because a streak against a Youth goalie isn't
 comparable to one against a Pro. Mouse and demo shots never count toward real records. Shots by "Guest" aren't saved.
 Everything is stored on this computer in `data/snapshot.db`; copy that file to back it up.
 
@@ -113,8 +129,7 @@ Recalibrate whenever a camera, the projector or the tarp moves.
 
 - From the front, the goalie stands exactly at the tarp, life-size, with the goal line 3 ft behind him. Other spots
   move both of them back "into" the picture and give him more time to react.
-- Your shot's measured speed sets how long he has. The levels change reaction time, hand and leg speed, how well
-  he reads the shot and how well he covers the angle. From 15 ft, a 60 mph shot takes 0.17 s, so even good
+- Your shot's measured speed sets how long he has. The difficulty sets how he uses it. From 15 ft, a 60 mph shot takes 0.17 s, so even good
   goalies mostly rely on position, as in real life.
 - The result uses measured speed and placement, so projector lag doesn't matter except in shootout and rush (see `display_lag_ms`).
 - If speed can't be measured, placement still counts and the speed shows `--` rather than a guess. The goalie then

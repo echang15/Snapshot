@@ -11,15 +11,47 @@ export const NET = { halfW: 0.9144, h: 1.2192, post: 0.030 };
 export const PUCK = { r: 0.038, halfH: 0.0127 };
 export const FALLBACK_SPEED = 50 * MPH; // used for flight only, never displayed
 
-// react: s before he moves. hand: glove/blocker m/s. drop: s to reach the butterfly.
-// slide: lateral m/s. noise: read error in m. drift: how far off-angle he may set up.
-// lag: s behind a shooter who is moving across.
-export const LEVELS = {
-  youth:  { label: 'Youth',       react: 0.32, hand: 2.5, drop: 0.50, slide: 0.6, noise: 0.12, drift: 0.16, lag: 0.32 },
-  junior: { label: 'High school', react: 0.25, hand: 2.8, drop: 0.45, slide: 0.7, noise: 0.13, drift: 0.12, lag: 0.26 },
-  college:{ label: 'College',     react: 0.20, hand: 3.4, drop: 0.38, slide: 0.8, noise: 0.11, drift: 0.08, lag: 0.20 },
-  pro:    { label: 'Pro',         react: 0.15, hand: 4.2, drop: 0.32, slide: 1.0, noise: 0.09, drift: 0.05, lag: 0.15 },
+// ---- Difficulty. Every goalie is a setting of five dials.
+export const DIALS = [
+  { name: 'Goalie size', min: 60, max: 100, step: 5, unit: '%' },
+  { name: 'Reactions', min: 1, max: 10, step: 1, unit: '' },
+  { name: 'Quickness', min: 1, max: 10, step: 1, unit: '' },
+  { name: 'Positioning', min: 1, max: 10, step: 1, unit: '' },
+  { name: 'Your skating speed', min: 40, max: 120, step: 10, unit: '%' }, // shootout and rush
+];
+export const PRESETS = {
+  beginner: { label: 'Beginner', dials: [70, 1, 1, 3, 50] },
+  kids:     { label: 'Kids', dials: [85, 4, 3, 5, 70] },
+  youth:    { label: 'Youth', dials: [100, 7, 7, 6, 90] },
+  junior:   { label: 'High school', dials: [100, 8, 8, 7, 100] },
+  college:  { label: 'College', dials: [100, 9, 9, 8, 100] },
+  pro:      { label: 'Pro', dials: [100, 10, 10, 10, 100] },
 };
+
+/** The saved name for a set of dials: a preset's, or custom-70-1-1-3-50. Records are kept per name. */
+export function goalieId(dials) {
+  return Object.keys(PRESETS).find((k) => PRESETS[k].dials.every((v, i) => v === dials[i])) || 'custom-' + dials.join('-');
+}
+export function dialsOf(id) {
+  if (Object.hasOwn(PRESETS, id)) return [...PRESETS[id].dials];
+  const d = /^custom(-\d+){5}$/.test(id) ? id.split('-').slice(1).map(Number) : null;
+  return d?.every((v, i) => v >= DIALS[i].min && v <= DIALS[i].max) ? d : null;
+}
+/**
+ * The goalie behind a saved name (College if unknown). react: s before he moves. hand: glove/blocker m/s.
+ * drop: s to reach the butterfly. slide: lateral m/s. noise: read error in m. drift: how far off-angle
+ * he may set up. lag: s behind a shooter who is moving across. pace: skating speed in rushes.
+ */
+export function levelFor(id) {
+  const dials = dialsOf(id) || PRESETS.college.dials, [size, react, quick, place, pace] = dials;
+  const dial = (v, slow, fast) => slow * (fast / slow) ** ((v - 1) / 9); // each step changes it by the same percentage
+  return {
+    label: PRESETS[id]?.label || (dialsOf(id) ? 'Custom' : 'College'), size: size / 100, pace: pace / 100,
+    react: dial(react, 1.1, 0.15), hand: dial(quick, 0.8, 4.2), drop: dial(quick, 1.3, 0.32), slide: dial(quick, 0.2, 1.0),
+    noise: dial(place, 0.25, 0.09), drift: dial(place, 0.5, 0.05), lag: dial(place, 0.7, 0.15),
+  };
+}
+export const LEVELS = Object.fromEntries(Object.keys(PRESETS).map((k) => [k, levelFor(k)]));
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (u) => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
@@ -90,7 +122,7 @@ export function makeRush(kind, venue, level, rng = Math.random) {
   const way = (kind === 'shootout'
     ? [[89, 0], [66, s * 7 * w], [42, -s * 8 * w], [16, s * 3 * w]]
     : [[84, s * 27], [64, s * 25], [42, s * 17 * w], [16, rng() < 0.5 ? s * 9 : -s * 5]]).map(([o, x]) => [o * FT, x * FT]);
-  const [slow, fast] = (kind === 'shootout' ? [11, 20] : [19, 24]).map((v) => v * FT);
+  const [slow, fast] = (kind === 'shootout' ? [11, 20] : [19, 24]).map((v) => v * FT * level.pace);
   const skated = (t) => { const T = 1.6, u = Math.min(t, T); return slow * t + (fast - slow) * (u * u / (2 * T) + Math.max(0, t - T)); };
   const me = (t) => {
     const out = way[0][0] - skated(Math.max(0, t));
@@ -157,7 +189,7 @@ export const STICK = 0.80; // blade to blocker hand, m
 /** The set position he holds before a shot, relative to being square. Varied so the openings change. */
 export function setStance(level, rng = Math.random) {
   const r = () => rng() * 2 - 1;
-  return { x: r() * level.drift, gloveY: r() * 0.12, blockerY: r() * 0.10, traffic: (r() < 0 ? -1 : 1) * (0.12 + 0.38 * rng()) };
+  return { size: level.size, x: r() * level.drift, gloveY: r() * 0.12, blockerY: r() * 0.10, traffic: (r() < 0 ? -1 : 1) * (0.12 + 0.38 * rng()) };
 }
 
 /** First time after the shot that f(t) falls to zero, or null. */
@@ -185,8 +217,8 @@ export function planSave(level, stance, placeAt, shot, rng = Math.random) {
   const hidden = placeAt(0).trafficZ === undefined ? 0 : 0.13 + 0.24 * clamp(1 - (Math.abs(stance.traffic || 0) - 0.15) / 0.45, 0, 1);
   return {
     level, stance, read, react: level.react + hidden,
-    drop: read[1] < 0.45,
-    hand: read[1] > 0.22 && Math.abs(rel) > 0.12 ? (rel > 0 ? 'glove' : 'blocker') : null,
+    drop: read[1] < 0.45 * level.size,
+    hand: read[1] > 0.22 * level.size && Math.abs(rel) > 0.12 ? (rel > 0 ? 'glove' : 'blocker') : null,
     shift: clamp(rel, -0.45, 0.45),
   };
 }
@@ -220,7 +252,7 @@ export function poseAt(plan, stance, t, spread = 0) {
     x += Math.sign(plan.shift) * push;
     if (plan.hand) {
       const from = pose[plan.hand];
-      const to = withinReach(plan.hand, pose, [plan.read[0] - x, plan.read[1]]);
+      const to = withinReach(plan.hand, pose, [(plan.read[0] - x) / level.size, plan.read[1] / level.size]);
       const d = Math.hypot(to[0] - from[0], to[1] - from[1]);
       if (d > 1e-6) pose[plan.hand] = mix2(from, to, Math.min(1, level.hand * dt / d));
     }
@@ -234,6 +266,7 @@ export function poseAt(plan, stance, t, spread = 0) {
     pose.bladeB = [pose.bladeA[0] + len, pose.bladeA[1]];
   }
   pose.x = x;
+  pose.size = stance.size ?? 1; // everything else in the pose is for a full-size goalie
   pose.butterfly = u;
   return pose;
 }
@@ -271,10 +304,10 @@ export function bodyParts(pose) {
 }
 
 export function hitPart(pose, x, y) {
-  const p = [x - pose.x, y];
+  const p = [(x - pose.x) / pose.size, y / pose.size];
   let best = null, depth = 0;
   for (const [name, a, b, r] of bodyParts(pose)) {
-    const d = r + PUCK.halfH - segDist(p, a, b);
+    const d = r + PUCK.halfH / pose.size - segDist(p, a, b);
     if (d > depth) { depth = d; best = name; }
   }
   return best;
@@ -304,4 +337,20 @@ export function resolveShot(shot, plan, stance, placeAt) {
 export function points(result, streak, speed) {
   if (result !== 'goal') return 0;
   return 100 * clamp(streak, 1, 3) + Math.round((speed || 0) / MPH);
+}
+
+/** The share of shots on net he stops, for shots aimed anywhere in the net. mode: a rush, or null to shoot from `spot`. */
+export function saveRate(venue, level, speed, spot, mode, n = 500, rng = Math.random) {
+  let saves = 0, on = 0;
+  for (let i = 0; i < n; i++) {
+    let at, v = speed * (0.85 + 0.3 * rng());
+    if (mode) { const run = makeRush(mode, venue, level, rng), t0 = Math.max(0, run.end - 0.25 - rng() * 0.9); at = (t) => run.at(t0 + t); }
+    else { const p = spotPlace(venue, SPOTS[spot]); at = () => p; }
+    // Aim at the net as it is drawn when the puck arrives.
+    const p = at(venue.puckToTarp / v), [x, z] = toRoom(p, (rng() * 2 - 1) * 0.86, 0), y = 0.02 + rng() * 1.14, u = p.puckZ / (p.puckZ - z);
+    const stance = setStance(level, rng), shot = makeShot(at(0), p.puckX + (x - p.puckX) * u, p.viewY + (y - p.viewY) * u, v);
+    const { result } = resolveShot(shot, planSave(level, stance, at, shot, rng), stance, at);
+    saves += result === 'save'; on += result === 'save' || result === 'goal';
+  }
+  return on ? saves / on : 0;
 }

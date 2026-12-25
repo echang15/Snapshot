@@ -1,9 +1,9 @@
 // Who is shooting, their saved records, and the players screen.
-import { LEVELS, SPOTS, RUSHES } from './sim.js';
+import { levelFor, SPOTS, RUSHES } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
-const setupName = (b) => `${LEVELS[b.goalie].label}, ${SPOTS[b.spot].label.toLowerCase()}`;
+const setupName = (b) => `${levelFor(b.goalie).label}, ${SPOTS[b.spot].label.toLowerCase()}`;
 
 async function api(method, path, body) {
   const r = await fetch('/api/players' + path, { method, headers: body && { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
@@ -13,9 +13,9 @@ async function api(method, path, body) {
 }
 
 export class Players {
-  /** onChange runs when a different player steps up. setup() gives the current {goalie, spot}. */
-  constructor({ onChange, onNotice, setup }) {
-    Object.assign(this, { onChange, onNotice, setup, list: [], current: null, source: 'mouse', arming: null });
+  /** onChange runs when a different player steps up. spot() gives the current spot, goalieOf(player) that player's difficulty. */
+  constructor({ onChange, onNotice, spot, goalieOf, onDifficulty, onRemove }) {
+    Object.assign(this, { onChange, onNotice, spot, goalieOf, onDifficulty, onRemove, list: [], current: null, source: 'mouse', arming: null });
     $('add').addEventListener('submit', (e) => { e.preventDefault(); this.add($('name').value); });
     $('close').addEventListener('click', () => this.close());
   }
@@ -44,9 +44,10 @@ export class Players {
     this.select(this.list[(this.list.findIndex((p) => p.id === this.current?.id) + 1) % this.list.length]);
   }
 
+  /** Their best at their own difficulty, from the current spot. */
   best(player, mode) {
-    const s = this.setup(), spot = mode in RUSHES ? 'rush' : s.spot;
-    return player.best[mode].find((b) => b.goalie === s.goalie && b.spot === spot)?.score ?? null;
+    const goalie = this.goalieOf(player), spot = mode in RUSHES ? 'rush' : this.spot();
+    return player.best[mode].find((b) => b.goalie === goalie && b.spot === spot)?.score ?? null;
   }
 
   showBests() {
@@ -82,7 +83,7 @@ export class Players {
   async remove(player) {
     if (this.arming !== player.id) { this.arming = player.id; return this.draw(); } // first click asks, second removes
     this.arming = null;
-    try { await api('DELETE', `/${player.id}`); await this.load(this.source); } catch (e) { $('error').textContent = e.message; }
+    try { await api('DELETE', `/${player.id}`); this.onRemove(player); await this.load(this.source); } catch (e) { $('error').textContent = e.message; }
     this.draw();
   }
 
@@ -90,9 +91,9 @@ export class Players {
   close() { $('players').hidden = true; document.activeElement?.blur(); }
 
   draw() {
-    const here = this.setup(), body = $('rows');
-    $('here').textContent = setupName(here); $('here2').textContent = LEVELS[here.goalie].label + ' goalie';
-    $('kind').textContent = { camera: '', mouse: 'Mouse play is scored separately from real shots.', synthetic: 'Demo shots are scored separately from real shots.', replay: 'Replayed clips are scored separately from live shots.' }[this.source];
+    const body = $('rows');
+    $('here').textContent = SPOTS[this.spot()].label;
+    $('kind').textContent = 'Scores are at each player\'s own difficulty. ' + { camera: '', mouse: 'Mouse play is scored separately from real shots.', synthetic: 'Demo shots are scored separately from real shots.', replay: 'Replayed clips are scored separately from live shots.' }[this.source];
     $('empty').hidden = this.list.length > 0; $('table').hidden = !this.list.length;
     const top = (f) => Math.max(0, ...this.list.map((p) => f(p) || 0));
     const cols = [(p) => p.hardest && Math.round(p.hardest), (p) => this.best(p, 'free'), (p) => this.best(p, 'timed'), (p) => this.best(p, 'shootout'), (p) => this.best(p, 'rush')];
@@ -101,6 +102,7 @@ export class Players {
       const tr = el('tr'), pick = el('button', p.name, 'pick'); if (p.id === this.current?.id) tr.className = 'on';
       pick.addEventListener('click', () => { this.select(p); this.close(); });
       const who = el('td'); who.append(pick); tr.append(who);
+      const how = el('td'), set = el('button', levelFor(this.goalieOf(p)).label); set.title = 'Change difficulty'; set.addEventListener('click', () => { this.select(p); this.close(); this.onDifficulty(); }); how.append(set); tr.append(how);
       cols.forEach((f, i) => { const v = f(p), td = el('td', v ? `${v}${i ? '' : ' mph'}` : '--', v && v === leads[i] ? 'lead' : ''); tr.append(td); });
       const any = p.best.timed[0], all = el('td', any ? any.score : '--'); if (any) all.append(el('small', setupName(any))); tr.append(all);
       const act = el('td'), rm = el('button', this.arming === p.id ? 'Delete player and history?' : 'Remove', 'remove'); rm.addEventListener('click', () => this.remove(p)); act.append(rm); tr.append(act);

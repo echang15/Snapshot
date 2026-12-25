@@ -146,3 +146,23 @@ def test_lens_calibration_recovers_a_curved_lens():
     print(len(views), "views, error", err, lens)
     assert len(views) >= 8 and err < 0.5
     assert abs(lens["K"][0][0] / f - 1) < 0.01 and abs(lens["dist"][0] + 0.15) < 0.03
+
+
+@pytest.mark.parametrize("mph", [12, 15, 30])
+@pytest.mark.parametrize("kind", ["lofted", "sliding"])
+def test_gentle_shots_are_measured_properly(kind, mph):
+    """A child's shot: slow in the air, or sliding along the floor."""
+    sim = SyntheticVenue(VENUE, 3)
+    shot, y = sim.shot(-0.5, 0.6, mph, 0.2), 0.6
+    if kind == "sliding":
+        D, y = VENUE["puck_to_tarp"], 0.0127
+        T = np.hypot(D, 0.5) / (mph * MPH)
+
+        def shot(t):
+            u = np.clip((t - 0.2) / T, 0, None)
+            return np.array([-0.5 * min(u, 1), y, D * (1 - u) if u < 1 else min(0.35, 0.3 * (u - 1) * T)])
+        shot.impact, shot.launch_speed = 0.2 + T, mph * MPH
+    pipe = ShotPipeline(CFG, VENUE, sim.calibration(("tarp",)))
+    got = [m for name, img, t, _ in frames(sim, shot, 0.2, end=shot.impact + 0.5, names=("tarp",)) if (m := pipe.fuse(pipe.process(name, img, t), t))]
+    assert len(got) == 1 and np.hypot(got[0]["x"] + 0.5, got[0]["y"] - y) < 0.04
+    assert abs(got[0]["speed"] / shot.launch_speed - 1) < 0.04

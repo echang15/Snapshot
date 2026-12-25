@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { skeleton } from '../game/rig.js';
-import { FT, MPH, NET, LEVELS, SPOTS, RUSHES, spotPlace, spotDistance, toRoom, toRink, makeRush, makeShot, setStance, planSave, poseAt, hitPart, resolveShot, points } from '../game/sim.js';
+import { FT, MPH, NET, LEVELS, SPOTS, RUSHES, spotPlace, spotDistance, toRoom, toRink, makeRush, makeShot, setStance, planSave, poseAt, hitPart, resolveShot, points, PRESETS, DIALS, dialsOf, goalieId, levelFor, saveRate } from '../game/sim.js';
 
 const venue = { puckToTarp: 15 * FT, puckX: 0, viewHeight: 2 * FT };
 const still = { x: 0, gloveY: 0, blockerY: 0 };
@@ -111,27 +111,43 @@ test('a quicker goalie keeps up better with a shooter moving across', () => {
   assert.ok(off(LEVELS.pro) < off(LEVELS.youth) * 0.7);
 });
 
+const PLACES = ['front', 'slot', 'highSlot', 'rightCircle', 'rightPoint', 'shootout', 'rush'];
+const rate = (level, mph, place) => saveRate(venue, level, mph * MPH, place, place in RUSHES ? place : null, 900, rng(7));
+
 test('save percentage is believable everywhere, and nothing is unbeatable', () => {
-  const rate = (level, mph, layoutFor) => {
-    const r = rng(7); let saves = 0, on = 0;
-    for (let i = 0; i < 1200; i++) {
-      const at = layoutFor(r), speed = mph + (r() - 0.5) * 20;
-      const [x, y] = drawn(at(15 * FT / (speed * MPH)), (r() * 2 - 1) * 0.86, 0.02 + r() * 1.14);
-      const res = shoot(x, y, speed, level, setStance(level, r), at, r).result;
-      saves += res === 'save'; on += res === 'save' || res === 'goal';
-    }
-    return saves / on;
-  };
-  const cases = Object.fromEntries(Object.entries(SPOTS).filter(([k]) => !k.startsWith('left')).map(([k, s]) => { const p = spotPlace(venue, s); return [k, () => () => p]; }));
-  for (const kind of Object.keys(RUSHES)) cases[kind] = null;
-  const table = {};
-  for (const [k, l] of Object.entries(LEVELS)) {
-    table[k] = {};
-    for (const c in cases) table[k][c] = +rate(l, 65, cases[c] || ((r) => { const run = makeRush(c, venue, l, r), t0 = run.end - 0.25 - r() * 0.9; return (t) => run.at(t0 + t); })).toFixed(2);
-  }
+  const adults = ['youth', 'junior', 'college', 'pro'], table = {};
+  for (const k of adults) table[k] = Object.fromEntries(PLACES.map((c) => [c, +rate(LEVELS[k], 65, c).toFixed(2)]));
   console.table(table);
-  for (const k in table) for (const c in table[k]) assert.ok(table[k][c] > 0.35 && table[k][c] < 0.97, `${k} from ${c}: ${table[k][c]}`);
-  for (const c in cases) assert.ok(table.pro[c] > table.youth[c], c);
+  for (const k in table) for (const c of PLACES) assert.ok(table[k][c] > 0.35 && table[k][c] < 0.97, `${k} from ${c}: ${table[k][c]}`);
+  for (const c of PLACES) assert.ok(table.pro[c] > table.youth[c], c);
+});
+
+test('a child with a slow shot can score on the easy goalies', () => {
+  const table = {};
+  for (const [k, mph] of [['beginner', 15], ['beginner', 25], ['kids', 25], ['kids', 35]]) table[`${k} ${mph} mph`] = Object.fromEntries(PLACES.map((c) => [c, +rate(LEVELS[k], mph, c).toFixed(2)]));
+  console.table(table);
+  for (const k in table) for (const c of ['front', 'slot', 'shootout', 'rush']) assert.ok(table[k][c] > 0.2 && table[k][c] < 0.75, `${k} from ${c}: ${table[k][c]}`);
+});
+
+test('every dial does what it says', () => {
+  const mid = [80, 5, 5, 5, 80];
+  for (let i = 0; i < 4; i++) {
+    const ends = [DIALS[i].min, DIALS[i].max].map((v) => rate(levelFor(goalieId(mid.map((m, j) => (j === i ? v : m)))), [40, 25, 25, 40][i], ['front', 'front', 'slot', 'rush'][i]));
+    assert.ok(ends[1] > ends[0] + 0.03, `${DIALS[i].name}: ${ends}`);
+  }
+  const time = (p) => makeRush('shootout', venue, levelFor(`custom-80-5-5-5-${p}`), rng(5)).end;
+  assert.ok(time(40) > time(100) * 2);
+});
+
+test('difficulty names round-trip and nonsense is refused', () => {
+  for (const k in PRESETS) assert.equal(goalieId(dialsOf(k)), k);
+  assert.equal(goalieId([75, 2, 3, 4, 60]), 'custom-75-2-3-4-60'); assert.deepEqual(dialsOf('custom-75-2-3-4-60'), [75, 2, 3, 4, 60]);
+  for (const bad of ['custom-10-1-1-1-50', 'custom-75-2', 'toString', '']) assert.equal(dialsOf(bad), null);
+});
+
+test('a smaller goalie leaves the top of the net open', () => {
+  const small = { ...still, size: 0.7 };
+  assert.equal(shoot(0, 1.05, 75).result, 'save'); assert.equal(shoot(0, 1.05, 75, LEVELS.beginner, small).result, 'goal');
 });
 
 test('points', () => {

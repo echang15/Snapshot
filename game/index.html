@@ -49,13 +49,19 @@
     <p id="empty">Add a name to start keeping records.</p>
     <table id="table">
       <thead>
-        <tr><th rowspan="2">Tap a name to play</th><th rowspan="2">Hardest shot</th><th colspan="2" id="here"></th><th colspan="2" id="here2"></th><th rowspan="2">Best 60 sec, any setup</th><th rowspan="2"></th></tr>
+        <tr><th rowspan="2">Tap a name to play</th><th rowspan="2">Difficulty</th><th rowspan="2">Hardest shot</th><th colspan="2" id="here"></th><th colspan="2" id="here2">Skating in</th><th rowspan="2">Best 60 sec, any setup</th><th rowspan="2"></th></tr>
         <tr><th>Streak</th><th>60 sec</th><th>Shootout</th><th>Rush</th></tr>
       </thead>
       <tbody id="rows"></tbody>
     </table>
     <form id="add"><input id="name" maxlength="20" placeholder="New player's name" aria-label="New player's name" autocomplete="off"><button>Add player</button> <span id="error" role="alert"></span></form>
     <p id="kind"></p>
+  </section>
+  <section id="difficulty" hidden aria-label="Difficulty">
+    <header><h1>Difficulty for <span id="dwho"></span></h1><button id="dclose">Done (Esc)</button></header>
+    <div id="presets"></div>
+    <div id="dials"></div>
+    <p id="expect" aria-live="polite"></p>
   </section>
   <nav id="menu">
     <button data-act="players"><b>P</b> Players</button>
