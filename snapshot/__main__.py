@@ -14,7 +14,9 @@ def main():
     c = sub.add_parser("calibrate", help="calibrate a camera")
     c.add_argument("camera", choices=["tarp", "side"])
     c.add_argument("--click", action="store_true", help="tarp: click the image corners instead of using the pattern")
-    r = sub.add_parser("record", help="record both cameras to clips/<name>")
+    n = sub.add_parser("lens", help="measure a camera's lens; do this once, before mounting it")
+    n.add_argument("camera", choices=["tarp", "side"])
+    r = sub.add_parser("record", help="record the cameras to clips/<name>")
     r.add_argument("name")
     r.add_argument("--seconds", type=float, default=20)
     p = sub.add_parser("replay", help="run a recorded clip through the tracker and game")
@@ -28,6 +30,9 @@ def main():
     elif a.cmd == "record":
         from .capture import record
         record(cfg, a.name, a.seconds)
+    elif a.cmd == "lens":
+        from .calibrate import calibrate_lens
+        calibrate_lens(cfg, a.camera)
     elif a.cmd == "calibrate":
         from . import calibrate
         if a.camera == "side":

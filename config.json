@@ -9,8 +9,8 @@
   },
   "side_camera_ft": { "from_tarp": 7.5, "height": 3.0, "right_of_shooting_line": 11.0 },
   "cameras": {
-    "tarp": { "index": 0, "width": 1280, "height": 800, "fps": 120, "exposure": -10 },
-    "side": { "index": 1, "width": 1280, "height": 800, "fps": 120, "exposure": -10 }
+    "tarp": { "enabled": true, "index": 0, "width": 1280, "height": 720, "fps": 120, "exposure": -10 },
+    "side": { "enabled": false, "index": 1, "width": 1280, "height": 720, "fps": 120, "exposure": -10 }
   },
   "side_marks_ft": [[3, 0], [11, 0], [11, 4], [3, 4]],
   "tracking": {

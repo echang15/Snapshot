@@ -5,25 +5,29 @@ import cv2
 import numpy as np
 
 from .config import MPH
+from .geometry import fit_plane
 
 G = 9.81
-SIZE = (1280, 800)
+SIZE = (1280, 720)
 
 
 class Camera:
-    def __init__(self, eye, target, hfov_deg):
+    def __init__(self, eye, target, hfov_deg, k1=0.0):
         eye, target = np.array(eye, float), np.array(target, float)
         f = target - eye
         f /= np.linalg.norm(f)
         r = np.cross(f, [0, 1, 0])
         r /= np.linalg.norm(r)
         self.R, self.eye = np.stack([r, -np.cross(r, f), f]), eye
-        self.f = SIZE[0] / 2 / np.tan(np.radians(hfov_deg) / 2)
+        self.f, self.k1 = SIZE[0] / 2 / np.tan(np.radians(hfov_deg) / 2), k1
+        self.lens = {"K": [[self.f, 0, SIZE[0] / 2], [0, self.f, SIZE[1] / 2], [0, 0, 1]], "dist": [k1, 0, 0, 0, 0]}
 
     def project(self, pts):
         c = (np.atleast_2d(pts) - self.eye) @ self.R.T
         z = np.maximum(c[:, 2:], 0.05)
-        return c[:, :2] / z * self.f + np.array(SIZE) / 2, c[:, 2]
+        n = c[:, :2] / z
+        n = n * (1 + self.k1 * np.minimum((n ** 2).sum(1, keepdims=True), 1.0))  # barrel distortion
+        return n * self.f + np.array(SIZE) / 2, c[:, 2]
 
 
 class SyntheticVenue:
@@ -34,7 +38,7 @@ class SyntheticVenue:
         self.cams = {
             "side": Camera((venue["puck_x"] + c["right_of_shooting_line"], c["height"], c["from_tarp"]),
                            (venue["puck_x"], 0.7, c["from_tarp"]), 72),
-            "tarp": Camera((1.3, 2.3, 3.4), (0, 0.7, 0), 52),
+            "tarp": Camera((1.3, 2.3, 3.4), (0, 0.7, 0), 60, k1=-0.12),
         }
         self.rng = np.random.default_rng(seed)
         self.noise = [np.clip(self.rng.normal(0, 4, SIZE[::-1]), -20, 20).astype(np.int8) for _ in range(5)]
@@ -44,14 +48,14 @@ class SyntheticVenue:
         ring = np.stack([0.0381 * np.cos(a), 0 * a, 0.0381 * np.sin(a)], 1)
         self.disc = np.concatenate([ring + [0, 0.0127, 0], ring - [0, 0.0127, 0]])
 
-    def calibration(self):
+    def calibration(self, names=("side", "tarp"), lens=True):
         D = self.venue["puck_to_tarp"]
         tarp = np.array([[-1.2, 1.4], [1.2, 1.4], [1.2, 0], [-1.2, 0]], float)
         side = np.array([[1, 0], [D - 1, 0], [D - 1, 1.2], [1, 1.2]], float)
         x0 = self.venue["puck_x"]
         p3 = {"tarp": [(x, y, 0) for x, y in tarp], "side": [(x0, h, d) for d, h in side]}
         plane = {"tarp": tarp, "side": side}
-        return {k: cv2.findHomography(self.cams[k].project(p3[k])[0], plane[k])[0].tolist() for k in p3}
+        return {k: fit_plane(self.cams[k].project(p3[k])[0], plane[k], self.cams[k].lens if lens else None)[0] for k in names}
 
     def shot(self, x, y, mph, t0):
         """Puck path: position at time t. Average speed to the tarp is `mph`."""
@@ -92,9 +96,9 @@ class SyntheticVenue:
         return cv2.add(img, noise, dtype=cv2.CV_8U)
 
 
-def frames(scene, shot=None, t0=None, start=0.0, end=1.0, fps=120, jitter=0.0):
+def frames(scene, shot=None, t0=None, start=0.0, end=1.0, fps=120, jitter=0.0, names=("side", "tarp")):
     """Yields (camera, image, true time, arrival time) in order. The cameras are not synchronised."""
-    offsets = {"side": 0.0, "tarp": 0.37 / fps}
+    offsets = {k: v for k, v in {"side": 0.0, "tarp": 0.37 / fps}.items() if k in names}
     for i in range(int((end - start) * fps)):
         for name, off in offsets.items():
             t = start + i / fps + off

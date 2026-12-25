@@ -11,6 +11,11 @@ def load():
     return json.loads((ROOT / "config.json").read_text())
 
 
+def cameras(cfg):
+    """The cameras in use. The tarp camera is required; the side camera is optional."""
+    return {k: spec for k, spec in cfg["cameras"].items() if k == "tarp" or spec.get("enabled", True)}
+
+
 def venue_m(cfg):
     """Venue measurements in metres."""
     v = {k.removesuffix("_ft"): v * FT for k, v in cfg["venue"].items()}

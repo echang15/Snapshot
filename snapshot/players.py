@@ -1,0 +1,146 @@
+"""Players, their shots and their records, in data/snapshot.db."""
+import csv
+import io
+import sqlite3
+from datetime import datetime, timezone
+from itertools import groupby
+
+from .config import ROOT
+
+DB = ROOT / "data" / "snapshot.db"
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS players (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS shots (
+  id INTEGER PRIMARY KEY, player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE, time TEXT NOT NULL,
+  source TEXT NOT NULL, mode TEXT NOT NULL, goalie TEXT NOT NULL, distance INTEGER NOT NULL,
+  x REAL NOT NULL, y REAL NOT NULL, mph REAL, result TEXT NOT NULL, part TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS rounds (
+  id INTEGER PRIMARY KEY, player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE, time TEXT NOT NULL,
+  source TEXT NOT NULL, mode TEXT NOT NULL, goalie TEXT NOT NULL, distance INTEGER NOT NULL,
+  score INTEGER NOT NULL, goals INTEGER NOT NULL, shots INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS shots_by_player ON shots(player_id, source);
+CREATE INDEX IF NOT EXISTS rounds_by_player ON rounds(player_id, source);
+"""
+# Mouse and demo shots are kept apart from real ones, so they can never set a real record.
+SOURCES = {"camera", "mouse", "synthetic", "replay"}
+MODES, RESULTS = {"free", "timed"}, {"goal", "save", "post", "miss"}
+GOALIES, DISTANCES = {"youth", "junior", "college", "pro"}, {18, 25, 35}
+
+
+class Invalid(ValueError):
+    """The request can't be saved; the message is shown to the user."""
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def number(d, key, low, high, optional=False):
+    v = d.get(key)
+    if v is None and optional:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high:
+        raise Invalid(f"Bad {key}")
+    return v
+
+
+def choice(d, key, allowed):
+    if d.get(key) not in allowed:
+        raise Invalid(f"Bad {key}")
+    return d[key]
+
+
+class Store:
+    def __init__(self, path=DB):
+        if path != ":memory:":
+            path.parent.mkdir(exist_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys = ON")
+        self.db.executescript(SCHEMA)
+
+    def _name(self, name):
+        name = " ".join(name.split()) if isinstance(name, str) else ""
+        if not 1 <= len(name) <= 20:
+            raise Invalid("Names need 1 to 20 characters")
+        return name
+
+    def add(self, name):
+        name = self._name(name)
+        try:
+            with self.db:
+                return self.db.execute("INSERT INTO players (name, created) VALUES (?, ?)", (name, now())).lastrowid
+        except sqlite3.IntegrityError:
+            raise Invalid(f"There is already a player called {name}") from None
+
+    def rename(self, player_id, name):
+        name = self._name(name)
+        try:
+            with self.db:
+                self.db.execute("UPDATE players SET name = ? WHERE id = ?", (name, player_id))
+        except sqlite3.IntegrityError:
+            raise Invalid(f"There is already a player called {name}") from None
+
+    def remove(self, player_id):
+        with self.db:
+            self.db.execute("DELETE FROM players WHERE id = ?", (player_id,))
+
+    def _insert(self, table, player_id, d, extra):
+        row = {"player_id": player_id, "time": now(), "source": choice(d, "source", SOURCES), "mode": choice(d, "mode", MODES),
+               "goalie": choice(d, "goalie", GOALIES), "distance": choice(d, "distance", DISTANCES), **extra}
+        try:
+            with self.db:
+                self.db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+        except sqlite3.IntegrityError:
+            raise Invalid("That player no longer exists") from None
+
+    def add_shot(self, player_id, d):
+        part = d.get("part") or ""
+        if not isinstance(part, str) or len(part) > 20:
+            raise Invalid("Bad part")
+        self._insert("shots", player_id, d, {
+            "x": number(d, "x", -50, 50), "y": number(d, "y", -50, 50), "mph": number(d, "mph", 0, 150, optional=True),
+            "result": choice(d, "result", RESULTS), "part": part})
+
+    def add_round(self, player_id, d):
+        self._insert("rounds", player_id, d, {k: int(number(d, k, 0, 1e6)) for k in ("score", "goals", "shots")})
+
+    def players(self, source):
+        """Every player with their records from one kind of input."""
+        return [self._records(p, source) for p in self.db.execute("SELECT id, name FROM players ORDER BY name COLLATE NOCASE")]
+
+    def player(self, player_id, source):
+        p = self.db.execute("SELECT id, name FROM players WHERE id = ?", (player_id,)).fetchone()
+        if not p:
+            raise Invalid("That player no longer exists")
+        return self._records(p, source)
+
+    def _records(self, p, source):
+        shots = self.db.execute("SELECT mode, goalie, distance, mph, result FROM shots WHERE player_id = ? AND source = ? ORDER BY id",
+                                (p["id"], source)).fetchall()
+        rounds = self.db.execute("SELECT goalie, distance, MAX(score) AS score FROM rounds WHERE player_id = ? AND source = ? "
+                                 "AND mode = 'timed' GROUP BY goalie, distance ORDER BY score DESC", (p["id"], source)).fetchall()
+        streaks = {}
+        # Consecutive free-shoot goals against the same goalie from the same distance.
+        for (goalie, distance, result), run in groupby((s for s in shots if s["mode"] == "free"),
+                                                       lambda s: (s["goalie"], s["distance"], s["result"])):
+            if result == "goal":
+                key = goalie, distance
+                streaks[key] = max(streaks.get(key, 0), sum(1 for _ in run))
+        free = [{"goalie": g, "distance": d, "score": n} for (g, d), n in sorted(streaks.items(), key=lambda kv: -kv[1])]
+        return {"id": p["id"], "name": p["name"], "shots": len(shots), "goals": sum(s["result"] == "goal" for s in shots),
+                "hardest": max((s["mph"] for s in shots if s["mph"] is not None), default=None),
+                "best": {"free": free, "timed": [dict(r) for r in rounds]}}
+
+    def export_csv(self):
+        cols = ["time", "player", "source", "mode", "goalie", "distance_ft", "x_m", "y_m", "mph", "result", "part"]
+        out = io.StringIO()
+        w = csv.writer(out)
+        w.writerow(cols)
+        for r in self.db.execute("SELECT s.time, p.name, source, mode, goalie, distance, x, y, mph, result, part "
+                                 "FROM shots s JOIN players p ON p.id = s.player_id ORDER BY s.id"):
+            row = list(r)
+            if row[1][0] in "=+-@":  # keep spreadsheets from running a name as a formula
+                row[1] = "'" + row[1]
+            w.writerow(row)
+        return out.getvalue()

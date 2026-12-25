@@ -3,6 +3,7 @@ import { FT, MPH, G, NET, PUCK, LEVELS, layout, makeShot, setStance, planSave, p
 import { buildRink } from './rink.js';
 import { Goalie } from './goalie.js';
 import { play, unlock } from './audio.js';
+import { Players } from './players.js';
 
 const $ = (id) => document.getElementById(id);
 const venue = await fetch('/api/venue').then((r) => r.json());
@@ -34,18 +35,20 @@ addEventListener('resize', resize); resize();
 // ---- Game state
 let place, stance, live = null, mode = 'free', round = null, lamp = 0, bannerTimer;
 let easeFrom = null, easeT = 0, shownPose = null;
-let shots = store('shots') || [];
+let input = 'mouse', noticeTimer; // input: where shots come from, as the server reports it
+let shots = []; // this session's shots, all players; the full history is on the server
 const level = () => LEVELS[settings.level];
 
 function reposition() {
   place = layout(venue, settings.distance * FT);
   rink.group.position.z = place.goalZ;
   $('level').textContent = level().label; $('distance').textContent = settings.distance + ' ft';
-  store('settings', settings); live = null; puck.visible = false; stance = setStance(level(), place);
+  store('settings', settings); players.showBests(); live = null; puck.visible = false; stance = setStance(level(), place);
 }
 
 /** A shot from the cameras or the mouse. x, y: metres on the tarp. */
 function takeShot({ x, y, speed, flightSpeed, simulated }) {
+  if (players.isOpen) return; // someone is choosing who shoots next
   if (round && round.state !== 'running') return;
   if (live) { if (!live.done) finish(live); live = null; stance = setStance(level(), place); }
   $('stage').classList.remove('menu');
@@ -54,7 +57,7 @@ function takeShot({ x, y, speed, flightSpeed, simulated }) {
   // A real puck has already reached the tarp, so pick the action up from there. If the goalie's
   // move began before that, start at the beginning of the move so it can be seen.
   const t = simulated ? 0 : Math.min(shot.tarpTime, Math.max(level().react, 0), outcome.t);
-  live = { shot, plan, outcome, speed, simulated, t, done: false, pos: null, vel: null };
+  live = { shot, plan, outcome, speed, simulated, player: players.current, t, done: false, pos: null, vel: null };
 }
 
 function finish(s) {
@@ -65,10 +68,17 @@ function finish(s) {
   const labels = { goal: 'Goal!', save: { glove: 'Glove save', blocker: 'Blocker save', pads: 'Pad save', stick: 'Stick save', mask: 'Off the mask' }[part] || 'Body save', post: 'Off the post', miss: 'Missed the net' };
   showResult(labels[result], result === 'goal' ? 'goal' : result === 'save' ? 'save' : 'none', s.speed);
   if (inPlay) {
-    shots.push({ time: new Date().toISOString(), mode, x: +net.x.toFixed(3), y: +net.y.toFixed(3), mph: s.speed ? +(s.speed / MPH).toFixed(1) : null, result, part: part || '', goalie: settings.level, distance: settings.distance, source: s.simulated ? 'mouse' : 'camera' });
-    shots = shots.slice(-5000); store('shots', shots);
+    const source = s.simulated ? 'mouse' : input;
+    const row = { source, mode, goalie: settings.level, distance: settings.distance, x: +net.x.toFixed(3), y: +net.y.toFixed(3), mph: s.speed ? +(s.speed / MPH).toFixed(1) : null, result, part: part || '' };
+    shots.push({ ...row, player: s.player?.id });
+    players.save(s.player, 'shots', row).then((saved) => {
+      if (!saved) return;
+      const { before, after } = saved, streak = players.best(after, 'free');
+      if (before.hardest && after.hardest > before.hardest) notice(`Hardest shot yet: ${Math.round(after.hardest)} mph`);
+      else if (streak > 2 && streak > players.best(before, 'free')) notice(`Best goal streak: ${streak}`);
+    });
     if (round) {
-      round.streak = result === 'goal' ? round.streak + 1 : 0; round.goals += result === 'goal'; round.shots++;
+      round.streak = result === 'goal' ? round.streak + 1 : 0; round.goals += result === 'goal'; round.shots++; if (s.simulated) round.source = 'mouse'; // one mouse shot makes it a mouse round
       round.score += points(result, round.streak, s.speed);
       $('score').textContent = round.score; $('streak').textContent = round.streak > 1 ? `${Math.min(round.streak, 3)}x streak` : '';
     }
@@ -102,7 +112,7 @@ function movePuck(s, dt) {
 function banner(html, ms) { $('center').innerHTML = html; $('center').hidden = false; clearTimeout(bannerTimer); if (ms) bannerTimer = setTimeout(() => { $('center').hidden = true; }, ms); }
 function setMode(m) {
   mode = m; clearTimeout(bannerTimer); $('center').hidden = true; $('game').hidden = m !== 'timed';
-  round = m === 'timed' ? { state: 'countdown', left: 3.999, score: 0, goals: 0, shots: 0, streak: 0, shown: null } : null;
+  round = m === 'timed' ? { state: 'countdown', left: 3.999, score: 0, goals: 0, shots: 0, streak: 0, shown: null, source: input, player: players.current } : null;
   $('score').textContent = 0; $('streak').textContent = ''; $('clock').textContent = ROUND;
 }
 function tickRound(dt) {
@@ -119,9 +129,10 @@ function tickRound(dt) {
   // A shot already in the air at the buzzer still counts.
   if (round.left <= 0 && !(live && !live.done)) {
     round.state = 'over';
-    const best = store('best') || {}, key = `${settings.level}-${settings.distance}`, record = round.score > (best[key] || 0);
-    if (record) { best[key] = round.score; store('best', best); }
-    banner(`${round.score} points<small>${round.goals} goals on ${round.shots} shots</small><small>${record ? 'New best' : `Best: ${best[key] || 0}`}</small><small>Press 2 to play again, 1 for free shoot</small>`);
+    const { player, score, goals, shots: n, source } = round, old = player && source === input ? players.best(player, 'timed') : null;
+    const line = !n ? 'No shots taken' : !player ? 'Playing as a guest, so not saved' : score > (old || 0) ? 'New personal best' : `Personal best: ${old || 0}`;
+    banner(`${score} points<small>${goals} goals on ${n} shots</small><small>${line}</small><small>2: play again &nbsp; N: next player &nbsp; 1: free shoot</small>`);
+    if (n) players.save(player, 'rounds', { source, mode: 'timed', goalie: settings.level, distance: settings.distance, score, goals, shots: n });
     play('miss');
   }
 }
@@ -130,9 +141,16 @@ function tickRound(dt) {
 function showResult(text, kind, speed) {
   $('result').textContent = text; $('result').className = kind; $('speed').textContent = speed ? Math.round(speed / MPH) : '--';
 }
-let sessionStart = store('sessionStart') || 0;
+function notice(text, bad) {
+  $('notice').textContent = text; $('notice').className = bad ? 'bad' : ''; $('notice').hidden = false;
+  clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 3500);
+}
+const players = new Players({
+  setup: () => ({ goalie: settings.level, distance: settings.distance }), onNotice: notice,
+  onChange: () => { if (round?.state === 'over') setMode('timed'); drawStats(); showResult('Ready', '', null); },
+});
 function drawStats() {
-  const s = shots.slice(sessionStart), goals = s.filter((q) => q.result === 'goal').length, mph = s.map((q) => q.mph).filter(Boolean);
+  const s = shots.filter((q) => q.player === players.current?.id), goals = s.filter((q) => q.result === 'goal').length, mph = s.map((q) => q.mph).filter(Boolean);
   $('goals').textContent = goals; $('shots').textContent = s.length; $('onnet').textContent = goals + s.filter((q) => q.result === 'save').length;
   $('avg').textContent = mph.length ? Math.round(mph.reduce((a, b) => a + b) / mph.length) : '--'; $('top').textContent = mph.length ? Math.round(Math.max(...mph)) : '--';
   const c = $('chart'), g = c.getContext('2d'), k = 250 / (NET.halfW * 2), X = (x) => 150 + x * k, Y = (y) => 214 - y * k;
@@ -150,26 +168,24 @@ function drawStats() {
     if (z.length) { const t = `${z.filter((q) => q.result === 'goal').length}/${z.length}`, a = [t, X(sx * NET.halfW / 2), Y(NET.h * (hi ? 0.75 : 0.25)) + 7]; g.strokeText(...a); g.fillText(...a); }
   }
 }
-function exportCsv() {
-  if (!shots.length) return banner('No shots yet', 1500);
-  const cols = Object.keys(shots[0]), a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([[cols.join(','), ...shots.map((s) => cols.map((c) => s[c] ?? '').join(','))].join('\n')], { type: 'text/csv' }));
-  a.download = `snapshot-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(a.href);
-}
-
 // ---- Input
 const cycle = (list, v) => list[(list.indexOf(v) + 1) % list.length];
+const exportCsv = () => { const a = document.createElement('a'); a.href = '/api/shots.csv'; a.download = ''; a.click(); };
 const midRound = () => round && round.state !== 'over'; // no changing the goalie halfway through a scored round
 const actions = {
+  players: () => { if (!midRound()) players.open(); },
+  next: () => { if (!midRound()) players.next(); },
   free: () => setMode('free'), timed: () => setMode('timed'),
   level: () => { if (!midRound()) { settings.level = cycle(LEVEL_KEYS, settings.level); reposition(); } },
   distance: () => { if (!midRound()) { settings.distance = cycle(DISTANCES, settings.distance); reposition(); } },
   full: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()),
   export: exportCsv,
-  reset: () => { sessionStart = shots.length; store('sessionStart', sessionStart); drawStats(); showResult('Ready', '', null); },
+  reset: () => { shots = shots.filter((q) => q.player !== players.current?.id); drawStats(); showResult('Ready', '', null); },
 };
-const keys = { 1: 'free', 2: 'timed', g: 'level', d: 'distance', f: 'full', e: 'export', r: 'reset' };
-addEventListener('keydown', (e) => { unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return; const a = keys[e.key.toLowerCase()]; if (a) actions[a](); });
+const keys = { 1: 'free', 2: 'timed', g: 'level', d: 'distance', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next' };
+addEventListener('keydown', (e) => { unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (players.isOpen) { if (e.key === 'Escape' || (e.key.toLowerCase() === 'p' && e.target.tagName !== 'INPUT')) players.close(); return; }
+  const a = keys[e.key.toLowerCase()]; if (a) { e.preventDefault(); actions[a](); } });
 $('menu').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { actions[b.dataset.act](); b.blur(); } });
 let idle; const wake = (e) => {
   // The menu opens from the top edge, above the crossbar, so it never blocks a mouse shot.
@@ -191,7 +207,7 @@ function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws`), link = $('link');
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
-    if (m.type === 'hello') { link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
+    if (m.type === 'hello') { input = m.source === 'cameras' ? 'camera' : m.source; players.load(input); link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
     else if (m.type === 'shot') takeShot({ x: m.x, y: m.y, speed: m.speed, flightSpeed: m.flight_speed });
     else if (m.type === 'unseen') showResult('Shot not located', 'none', m.speed);
   };

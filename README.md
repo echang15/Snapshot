@@ -1,7 +1,8 @@
 # Snapshot
 
 A hockey shooting trainer. You shoot a real puck off a shooting pad at a goalie projected on a tarp.
-Two cameras measure where the puck hit and how fast it left your stick, and the goalie tries to stop it.
+A camera measures where the puck hit and how fast it left your stick, and the goalie tries to stop it.
+Each player's records are kept.
 
 **Status:** the game and tracker work together on simulated camera footage. They have not been run with
 real cameras yet; expect to tune settings with clips from your space.
@@ -14,21 +15,34 @@ Needs [Python 3.10+](https://www.python.org/downloads/) and Chrome or Edge.
     python -m snapshot              # mouse: hold to charge, aim, release
     python -m snapshot synthetic    # simulated camera footage through the real tracker
 
-Move the mouse to the top edge for the menu. Keys: `1` free shoot, `2` 60-second challenge, `G` goalie level,
-`D` shot distance, `F` full screen, `E` export CSV, `R` clear stats.
+Move the mouse to the top edge for the menu. Keys: `P` players, `N` next player, `1` free shoot, `2` 60 seconds,
+`G` goalie level, `D` shot distance, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
+
+## Players and records
+
+Press `P` to add players and see everyone's records, and `N` to hand over between turns. Each player has:
+
+- **Hardest shot:** any shot with a measured speed, including misses.
+- **Free shoot best:** the longest run of goals in a row.
+- **60 seconds best:** the highest score.
+
+The two bests are kept separately for each goalie level and distance, because a streak against a Youth goalie isn't
+comparable to one against a Pro. Mouse and demo shots never count toward real records. Shots by "Guest" aren't saved.
+Everything is stored on this computer in `data/snapshot.db`; copy that file to back it up.
 
 ## What to set up
 
-**Cameras: two mono global-shutter USB cameras, 120 fps, without an IR-cut filter** (OV9281 modules are the
-usual choice), each with an **850 nm IR-pass filter** on the lens, plus one or two **850 nm IR floodlights**.
+**Camera: one mono global-shutter USB camera, 120 fps, without an IR-cut filter** (an OV9281 module, such as the
+Waveshare OV9281 USB Camera (A)), with a 50-70 degree low-distortion lens and an **850 nm IR-pass filter** on it, plus one or two **850 nm IR floodlights**.
+A second identical camera at the side is optional. It sees much more of the flight, so its speed should be more dependable.
 The HD70 is a DLP projector that flashes its colours one after another, which would flicker in fast cameras.
 Working in infrared avoids that and hides the moving picture from the tracker, while the puck should still show
-up black. Buy one camera and check that first.
+up black. Check that before anything else.
 
 | Item | Where |
 |---|---|
-| Tarp camera | Near the ceiling, off to one side, about 11 ft from the tarp, seeing the whole projected image |
-| Side camera | Level with the middle of the flight path, about 11 ft to the side and 3 ft up, seeing 3 to 12 ft from the tarp |
+| Tarp camera | Near the ceiling, about 4 ft to one side and 11 ft from the tarp, seeing the whole projected image and 1-2 ft of floor in front of it. Never directly in line with the shot, or it can't judge speed |
+| Side camera (optional) | Level with the middle of the flight path, about 11 ft to the side and 3 ft up, seeing 3 to 12 ft from the tarp |
 | IR floods | Next to the cameras, so the puck's shadow falls behind it |
 | Projector | Out of the puck's path, high enough that you don't block it |
 
@@ -44,17 +58,20 @@ projector, and keep people out of the side camera's area. Hang the tarp loose so
 
 1. Measure the room and edit `config.json`. All distances are in feet.
    - `puck_to_tarp_ft`, `image_width_ft`, `image_height_ft`, `image_bottom_ft` (height of the image's bottom edge)
-   - `side_camera_ft`: the side camera's distance from the tarp, height, and distance right of the shooting line
+   - `puck_to_tarp_ft` also sets the speed scale, so shoot from the spot you measured.
+   - `side_camera_ft` (only with a side camera): the side camera's distance from the tarp, height, and distance right of the shooting line
      (negative if it is on the left). This corrects speed on corner shots, so measure it to within a few inches.
    - `view_height_ft`: the viewpoint the picture is drawn from. Leave it at 2 unless the net looks cut off.
-2. `python -m snapshot cameras` lists the cameras. Put the right `index` under `tarp` and `side`.
-3. **Tarp camera:** take the IR filter off, run `python -m snapshot --no-browser` and open
-   `http://localhost:8000/calibration.html` full screen on the projector. In a second terminal run
-   `python -m snapshot calibrate tarp`. Refit the filter without moving the camera.
+2. `python -m snapshot cameras` lists the cameras. Put the right `index` under `tarp`.
+3. **Lens, once, before mounting:** with the IR filter off, run `python -m snapshot --no-browser`, open
+   `http://localhost:8000/lens.html` full screen on a laptop, and in a second terminal run
+   `python -m snapshot lens tarp`. This corrects lens curvature and is required for speed with one camera.
+4. **Tarp camera:** mount it with the filter still off. Open `http://localhost:8000/calibration.html` full screen on
+   the projector and run `python -m snapshot calibrate tarp`. Refit the filter without moving the camera.
    With the filter on, tape the four image corners and use `calibrate tarp --click` instead.
-4. **Side camera:** mark the four `side_marks_ft` points directly above the shooting line (3 and 11 ft from the
+5. **Side camera, if you have one:** set `enabled` to `true` and its `index`, run `python -m snapshot lens side`, then mark the four `side_marks_ft` points directly above the shooting line (3 and 11 ft from the
    tarp, on the floor and 4 ft up; two upright sticks work). Run `python -m snapshot calibrate side` and click them.
-5. `python -m snapshot play`
+6. `python -m snapshot play`
 
 Recalibrate whenever a camera, the projector or the tarp moves.
 
@@ -78,7 +95,8 @@ Recalibrate whenever a camera, the projector or the tarp moves.
   he reads the shot and how well he covers the angle. From 15 ft, a 60 mph shot takes 0.17 s, so even good
   goalies mostly rely on position, as in real life.
 - The result uses measured speed and placement, so projector lag never costs you a goal.
-- If the side camera misses a shot, placement still counts and the speed shows `--` rather than a guess.
+- If speed can't be measured, placement still counts and the speed shows `--` rather than a guess. The goalie then
+  reacts as if it were a 50 mph shot.
 
 ## Code
 
@@ -86,6 +104,8 @@ Recalibrate whenever a camera, the projector or the tarp moves.
 |---|---|
 | `game/sim.js` | Physics, goalie, scoring |
 | `game/goalie.js`, `rink.js`, `main.js` | 3D model, arena, game loop and stats |
+| `game/players.js`, `snapshot/players.py` | Players screen; saved shots and records |
+| `snapshot/geometry.py` | Lens correction and camera position |
 | `snapshot/tracking.py` | Finds the puck; works out release, speed and impact |
 | `snapshot/synthetic.py` | Simulated camera footage |
 | `snapshot/capture.py`, `calibrate.py`, `server.py` | Cameras, calibration, local web server |

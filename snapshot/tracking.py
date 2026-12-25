@@ -1,7 +1,8 @@
 """Finds the puck in camera frames and turns two camera views into a shot.
 
-Side camera: views the flight path from the side -> release time, speed, launch angle.
-Tarp camera: views the tarp                      -> where and when the puck hit it.
+Tarp camera: views the tarp -> where and when the puck hit it, and a speed estimate.
+Side camera: views the flight path from the side -> release time, speed, launch angle. Optional;
+             it sees much more of the flight, so its speed is used when there is one.
 
 All positions are metres. Tarp plane: (x right of centre, y above floor).
 Side plane: (d distance from the tarp, h above floor).
@@ -14,6 +15,7 @@ import cv2
 import numpy as np
 
 from .config import FT, MPH
+from .geometry import PlaneMap
 
 
 class FrameClock:
@@ -37,8 +39,8 @@ class FrameClock:
 class PuckDetector:
     """Dark blobs that were not there a moment ago, in calibrated plane coordinates."""
 
-    def __init__(self, homography, cfg):
-        self.H = np.array(homography, np.float64)
+    def __init__(self, calibration, cfg):
+        self.to_plane = PlaneMap(calibration)
         self.threshold = cfg["threshold"]
         self.areas = cfg["min_area_px"], cfg["max_area_px"]
         self.background = None
@@ -61,8 +63,7 @@ class PuckDetector:
         keep = [i for i in range(1, count) if self.areas[0] <= stats[i, cv2.CC_STAT_AREA] <= self.areas[1]]
         if not keep or len(keep) > 40:  # 40+ blobs at once is a lighting change, not a puck
             return []
-        pts = cv2.perspectiveTransform(centers[keep].reshape(-1, 1, 2), self.H)
-        return [tuple(map(float, p)) for p in pts.reshape(-1, 2)]
+        return [tuple(map(float, p)) for p in self.to_plane(centers[keep])]
 
 
 def line_fit(t, p):
@@ -109,6 +110,43 @@ class Impact:
     t: float
     x: float
     y: float
+    speed: float = None         # launch speed estimated by the tarp camera, m/s
+    flight_speed: float = None  # average speed over the flight, m/s
+
+
+def speed_from_tarp_camera(t, seen, eye, impact, venue):
+    """Speed from one camera. Returns (launch speed, average speed) or None.
+
+    The puck flies from a known spot to a known impact point, so its path is known. Each sighting is
+    a line from the camera; where that line meets the path says how far from the tarp the puck was.
+    """
+    if eye is None or len(t) < 4:
+        return None
+    start = np.array([venue["puck_x"], 0.0127, venue["puck_to_tarp"]])
+    end = np.array([impact.x, impact.y, 0.0])
+    path, D = start - end, venue["puck_to_tarp"]
+    rays = np.column_stack([seen, np.zeros(len(seen))]) - eye
+    rays /= np.linalg.norm(rays, axis=1)[:, None]
+    t = np.asarray(t) - t[-1]
+    T, u = 0.2, np.zeros(len(t))  # flight time; u: fraction of the way back from the tarp
+    for _ in range(8):
+        sag = 4.905 * T ** 2 * u * (1 - u)  # how far gravity's arc rises above the straight line
+        w = end + np.column_stack([0 * u, sag, 0 * u]) - eye
+        # Closest point on the path to each ray: remove the along-ray part, then least squares.
+        pp = path - (rays @ path)[:, None] * rays
+        ww = w - np.sum(w * rays, axis=1)[:, None] * rays
+        u = -np.sum(pp * ww, axis=1) / np.sum(pp * pp, axis=1)
+        ok = (u > 0.01) & (u < 0.9)
+        if ok.sum() < 4:
+            return None
+        _, b, rms = line_fit(t[ok], u[ok])
+        if b >= 0:
+            return None
+        T = float(np.clip(-1 / b, 0.05, 1.5))
+    if np.ptp(u[ok]) * D < 0.35 or rms * D > 0.05:
+        return None
+    launch = hypot(path[0] / T, D / T, (end[1] - start[1]) / T + 4.905 * T)
+    return launch, float(np.linalg.norm(path)) / T
 
 
 @dataclass
@@ -127,8 +165,8 @@ class Track:
 
 
 class SideTracker:
-    def __init__(self, homography, venue, cfg):
-        self.detect = PuckDetector(homography, cfg)
+    def __init__(self, calibration, venue, cfg):
+        self.detect = PuckDetector(calibration, cfg)
         self.venue = venue
         self.far = venue["puck_to_tarp"] - cfg["stick_zone_ft"] * FT  # ignore the stick's swing
         self.vmin, self.vmax = cfg["min_speed_mph"] * MPH, cfg["max_speed_mph"] * MPH
@@ -179,8 +217,10 @@ class TarpTracker:
 
     LOCKOUT = 0.8
 
-    def __init__(self, homography, venue, cfg):
-        self.detect = PuckDetector(homography, cfg)
+    def __init__(self, calibration, venue, cfg):
+        self.detect = PuckDetector(calibration, cfg)
+        self.venue, self.eye = venue, self.detect.to_plane.camera_position()
+        self.vmin, self.vmax = cfg["min_speed_mph"] * MPH, cfg["max_speed_mph"] * MPH
         w = venue["image_width"] / 2 + 0.6
         self.box = -w, w, venue["image_bottom"] - 0.3, venue["image_bottom"] + venue["image_height"] + 0.6
         self.tracks = []
@@ -188,7 +228,8 @@ class TarpTracker:
 
     def process(self, gray, t):
         x0, x1, y0, y1 = self.box
-        blobs = [b for b in self.detect(gray) if x0 < b[0] < x1 and y0 < b[1] < y1]
+        # In flight the puck appears projected past the edges of the image, so follow it out there too.
+        blobs = [b for b in self.detect(gray) if x0 - 2 < b[0] < x1 + 2 and y0 - 3 < b[1] < y1 + 2]
         if t < self.quiet_until:
             self.tracks = []
             return None
@@ -197,7 +238,7 @@ class TarpTracker:
             dt = t - track.t[-1]
             near = sorted((hypot(b[0] - track.p[-1][0], b[1] - track.p[-1][1]), i)
                           for i, b in enumerate(blobs) if i not in used)
-            if near and near[0][0] < 60 * dt:
+            if near and near[0][0] < 110 * dt:
                 used.add(near[0][1])
                 track.add(t, blobs[near[0][1]])
             elif dt > 0.045:
@@ -206,15 +247,24 @@ class TarpTracker:
         self.tracks += [Track([t], [b]) for i, b in enumerate(blobs) if i not in used]
         for track in self.tracks:
             hit = self._kink(track)
-            if hit:
-                return self._emit(hit, t)
+            if hit and self._on_tarp(hit):
+                return self._emit(hit, t, track)
         for track in lost:
             hit = self._vanished(track)
-            if hit:
-                return self._emit(hit, t)
+            if hit and self._on_tarp(hit):
+                return self._emit(hit, t, track)
         return None
 
-    def _emit(self, hit, t):
+    def _on_tarp(self, hit):
+        x0, x1, y0, y1 = self.box
+        return x0 < hit.x < x1 and y0 < hit.y < y1
+
+    def _emit(self, hit, t, track):
+        flying = [i for i, seen in enumerate(track.t) if seen <= hit.t]
+        found = speed_from_tarp_camera([track.t[i] for i in flying], np.array([track.p[i] for i in flying]).reshape(-1, 2),
+                                       self.eye, hit, self.venue)
+        if found and self.vmin <= found[1] <= self.vmax:
+            hit.speed, hit.flight_speed = found
         self.tracks = []
         self.quiet_until = t + self.LOCKOUT
         return hit
@@ -259,8 +309,8 @@ class ShotFuser:
 
     WAIT = 0.12  # how long an impact waits for the side camera's result
 
-    def __init__(self, venue):
-        self.venue = venue
+    def __init__(self, venue, has_side):
+        self.venue, self.has_side = venue, has_side
         self.releases = deque(maxlen=8)
         self.impact = None
         self.count = 0
@@ -276,14 +326,14 @@ class ShotFuser:
         if i:
             path = hypot(self.venue["puck_to_tarp"], i.x - self.venue["puck_x"], i.y)
             match = [r for r in self.releases if 0.5 < (i.t - r.t) * r.speed / path < 2]
-            if not match and now - i.t < self.WAIT:
+            if self.has_side and not match and now - i.t < self.WAIT:
                 return None
             self.impact = None
             r = fit_release(match[-1].track, self.venue, i.x)[0] if match else None
             self.releases.clear()
-            return self._message("shot", x=i.x, y=i.y, speed=r and r.speed, angle=r and r.angle,
-                                 flight=r and i.t - r.t,
-                                 flight_speed=r and path / (i.t - r.t))
+            if r:
+                return self._message("shot", x=i.x, y=i.y, speed=r.speed, flight_speed=path / (i.t - r.t), speed_from="side")
+            return self._message("shot", x=i.x, y=i.y, speed=i.speed, flight_speed=i.flight_speed, speed_from=i.speed and "tarp")
         # A release with no impact: the puck missed the tarp or the tarp camera missed the puck.
         if self.releases and now - self.releases[0].t > 1.6:
             r = self.releases.popleft()
@@ -292,18 +342,16 @@ class ShotFuser:
 
     def _message(self, kind, **values):
         self.count += 1
-        return {"type": kind, "id": self.count, **{k: v and round(v, 4) for k, v in values.items()}}
+        return {"type": kind, "id": self.count, **{k: round(v, 4) if isinstance(v, float) else v for k, v in values.items()}}
 
 
 class ShotPipeline:
-    """Both trackers and the fuser. Feed frames in time order; returns a message or None."""
+    """The trackers and the fuser. `calibration` has an entry per camera in use. Feed frames in time order; returns a message or None."""
 
     def __init__(self, cfg, venue, calibration):
-        self.trackers = {
-            "side": SideTracker(calibration["side"], venue, cfg["tracking"]),
-            "tarp": TarpTracker(calibration["tarp"], venue, cfg["tracking"]),
-        }
-        self.fuser = ShotFuser(venue)
+        kinds = {"side": SideTracker, "tarp": TarpTracker}
+        self.trackers = {k: kinds[k](entry, venue, cfg["tracking"]) for k, entry in calibration.items()}
+        self.fuser = ShotFuser(venue, "side" in self.trackers)
 
     def process(self, name, gray, t):
         """Safe to call from one thread per camera."""

@@ -6,7 +6,7 @@ import time
 
 import cv2
 
-from .config import ROOT
+from .config import ROOT, cameras
 from .tracking import FrameClock
 
 CLIPS = ROOT / "clips"
@@ -80,12 +80,12 @@ class CameraThread(threading.Thread):
 
 
 def record(cfg, name, seconds):
-    """Saves both cameras to clips/<name>/ for tuning and replay."""
+    """Saves every camera in use to clips/<name>/ for tuning and replay."""
     folder = CLIPS / name
     if folder.exists():
         raise SystemExit(f"{folder} already exists. Pick another name.")
     folder.mkdir(parents=True)
-    writers, times = {}, {k: [] for k in cfg["cameras"]}
+    writers, times = {}, {k: [] for k in cameras(cfg)}
 
     def save(cam, gray, t):
         if cam not in writers:
@@ -95,7 +95,7 @@ def record(cfg, name, seconds):
         writers[cam].write(gray)
         times[cam].append(t)
 
-    threads = [CameraThread(k, spec, save) for k, spec in cfg["cameras"].items()]
+    threads = [CameraThread(k, spec, save) for k, spec in cameras(cfg).items()]
     for th in threads:
         th.start()
     print(f"Recording {seconds} s. Take your shots...")

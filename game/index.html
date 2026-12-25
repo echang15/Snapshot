@@ -11,6 +11,7 @@
 <main id="stage">
   <canvas id="view"></canvas>
   <section id="left" class="panel">
+    <div id="player">Guest</div>
     <div class="big"><span id="speed">--</span><small>mph</small></div>
     <div id="result" aria-live="polite">Ready</div>
     <dl>
@@ -28,19 +29,41 @@
       <div id="streak"></div>
     </div>
     <canvas id="chart" width="300" height="236"></canvas>
+    <h2>Personal best</h2>
+    <dl>
+      <dt>Hardest</dt><dd id="besthard">--</dd>
+      <dt>Streak</dt><dd id="beststreak">--</dd>
+      <dt>60 sec</dt><dd id="bestround">--</dd>
+    </dl>
     <div class="key"><i class="g"></i>goal <i class="s"></i>save <i class="m"></i>post or miss</div>
   </section>
   <div id="center" hidden></div>
   <div id="power" hidden><i></i></div>
   <div id="link"></div>
+  <div id="notice" hidden aria-live="polite"></div>
+  <section id="players" hidden aria-label="Players">
+    <header><h1>Players</h1><button id="close">Close (Esc)</button></header>
+    <p id="empty">Add a name to start keeping records.</p>
+    <table id="table">
+      <thead>
+        <tr><th rowspan="2">Tap a name to play</th><th rowspan="2">Hardest shot</th><th colspan="2" id="here"></th><th rowspan="2">Best 60 seconds, any setup</th><th rowspan="2"></th></tr>
+        <tr><th>Goal streak</th><th>60 seconds</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <form id="add"><input id="name" maxlength="20" placeholder="New player's name" aria-label="New player's name" autocomplete="off"><button>Add player</button> <span id="error" role="alert"></span></form>
+    <p id="kind"></p>
+  </section>
   <nav id="menu">
+    <button data-act="players"><b>P</b> Players</button>
+    <button data-act="next"><b>N</b> Next player</button>
     <button data-act="free"><b>1</b> Free shoot</button>
-    <button data-act="timed"><b>2</b> 60-second challenge</button>
+    <button data-act="timed"><b>2</b> 60 seconds</button>
     <button data-act="level"><b>G</b> Goalie: <span id="level"></span></button>
     <button data-act="distance"><b>D</b> Shot from: <span id="distance"></span></button>
     <button data-act="full"><b>F</b> Full screen</button>
     <button data-act="export"><b>E</b> Export CSV</button>
-    <button data-act="reset"><b>R</b> Clear stats</button>
+    <button data-act="reset"><b>R</b> Clear session</button>
   </nav>
 </main>
 <script type="module" src="main.js"></script>

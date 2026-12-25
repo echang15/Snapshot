@@ -14,14 +14,17 @@ CFG = config.load()
 VENUE = config.venue_m(CFG)
 
 
-def run(x, y, mph, seed=0, jitter=0.001, drop=()):
+BOTH = ("side", "tarp")
+
+
+def run(x, y, mph, seed=0, jitter=0.001, drop=(), names=BOTH, lens=True):
     scene = SyntheticVenue(VENUE, seed)
     t0 = 0.3 + scene.rng.random() / 120
     shot = scene.shot(x, y, mph, t0)
-    pipe = ShotPipeline(CFG, VENUE, scene.calibration())
+    pipe = ShotPipeline(CFG, VENUE, scene.calibration(names, lens))
     clocks = {k: FrameClock(120) for k in ("side", "tarp")}
     out, latency = [], None
-    for i, (name, img, t, arrival) in enumerate(frames(scene, shot, t0, end=2.4 if "side" in drop or "tarp" in drop else 1.3, jitter=jitter)):
+    for i, (name, img, t, arrival) in enumerate(frames(scene, shot, t0, end=2.4 if "side" in drop or "tarp" in drop else 1.3, jitter=jitter, names=names)):
         if name in drop:
             img = scene.base
         stamp = clocks[name].stamp(arrival)
@@ -47,13 +50,36 @@ def test_shot_is_located_and_timed(x, y, mph):
     assert latency < 0.08
 
 
+@pytest.mark.parametrize("mph", [20, 40, 60, 80])
+@pytest.mark.parametrize("x,y", [(0, 0.4), (-0.7, 1.05), (0.72, 1.0), (0.6, 0.1), (-0.65, 0.08)])
+def test_one_camera_gives_placement_and_speed(x, y, mph):
+    out, latency, shot = run(x, y, mph, names=("tarp",))
+    assert [m["type"] for m in out] == ["shot"]
+    m, err = out[0], np.hypot(out[0]["x"] - x, out[0]["y"] - y)
+    print(f"ONE {mph} mph ({x:+.2f},{y:.2f}): off by {err * 100:.1f} cm, launch {shot.launch_speed / MPH:.1f}, "
+          f"measured {m['speed'] and round(m['speed'] / MPH, 1)}, latency {latency * 1000:.0f} ms")
+    assert err < 0.03 and latency < 0.08
+    assert abs(m["speed"] / shot.launch_speed - 1) < 0.07
+
+
+def test_one_camera_without_lens_calibration_never_invents_a_speed():
+    out, *_ = run(0, 0.5, 60, names=("tarp",), lens=False)
+    assert out[0]["type"] == "shot" and out[0]["speed"] is None
+
+
+def test_camera_position_is_recovered():
+    from snapshot.geometry import PlaneMap
+    scene = SyntheticVenue(VENUE)
+    assert np.allclose(PlaneMap(scene.calibration()["tarp"]).camera_position(), scene.cams["tarp"].eye, atol=0.01)
+
+
 def test_no_shots_from_an_empty_scene():
     assert run(0, 0.4, 0.01)[0] == []
 
 
 def test_placement_still_works_without_the_side_camera():
     out, *_ = run(0.5, 0.8, 60, drop=("side",))
-    assert out[0]["type"] == "shot" and out[0]["speed"] is None
+    assert out[0]["type"] == "shot" and out[0]["speed_from"] == "tarp"
     assert abs(out[0]["x"] - 0.5) < 0.03
 
 
@@ -65,15 +91,17 @@ def test_release_without_impact_is_reported_not_scored():
 def test_projected_pattern_calibrates_the_tarp_camera():
     import cv2
     from snapshot.calibrate import PATTERN, pattern_image, solve_pattern
+    from snapshot.geometry import PlaneMap
     scene = SyntheticVenue(VENUE)
+    scene.cams["tarp"].k1 = 0.0  # lens curvature is covered by its own test
     corners = config.image_corners_m(CFG)
     uv = scene.cams["tarp"].project([(x, y, 0) for x, y in corners])[0]
     w, h = PATTERN
     M = cv2.getPerspectiveTransform(np.float32([[0, 0], [w, 0], [w, h], [0, h]]), uv.astype(np.float32))
-    view = cv2.warpPerspective(pattern_image(), M, (1280, 800), borderValue=90)
-    H, err = solve_pattern(view, CFG)
+    view = cv2.warpPerspective(pattern_image(), M, (1280, 720), borderValue=90)
+    entry, err = solve_pattern(view, CFG)
     assert err < 0.01
-    x, y = cv2.perspectiveTransform(scene.cams["tarp"].project([(0.5, 0.8, 0)])[0][:, None], H)[0, 0]
+    x, y = PlaneMap(entry)(scene.cams["tarp"].project([(0.5, 0.8, 0)])[0])[0]
     assert np.hypot(x - 0.5, y - 0.8) < 0.01
 
 
@@ -85,7 +113,7 @@ def test_recorded_clip_replays_to_the_same_shot(tmp_path, monkeypatch):
     (tmp_path / "a").mkdir()
     scene = SyntheticVenue(VENUE)
     shot, times = scene.shot(-0.5, 0.9, 65, 0.3), {"side": [], "tarp": []}
-    out = {k: cv2.VideoWriter(str(tmp_path / "a" / f"{k}.avi"), cv2.VideoWriter_fourcc(*"MJPG"), 120, (1280, 800), False) for k in times}
+    out = {k: cv2.VideoWriter(str(tmp_path / "a" / f"{k}.avi"), cv2.VideoWriter_fourcc(*"MJPG"), 120, (1280, 720), False) for k in times}
     for name, img, t, _ in frames(scene, shot, 0.3, end=0.8):
         out[name].write(img)
         times[name].append(t)
@@ -95,3 +123,25 @@ def test_recorded_clip_replays_to_the_same_shot(tmp_path, monkeypatch):
     pipe = ShotPipeline(CFG, VENUE, scene.calibration())
     found = [m for cam, gray, t in capture.replay_frames("a") if (m := pipe.fuse(pipe.process(cam, gray, t), t))]
     assert len(found) == 1 and np.hypot(found[0]["x"] + 0.5, found[0]["y"] - 0.9) < 0.03
+
+
+def test_lens_calibration_recovers_a_curved_lens():
+    import cv2
+    from snapshot.calibrate import board_image, find_board, solve_lens
+    rng, board, size, f = np.random.default_rng(1), board_image(), (1280, 720), 1100.0
+    K, dist = np.array([[f, 0, 640], [0, f, 360], [0, 0, 1.0]]), np.array([-0.15, 0.02, 0, 0, 0])
+    xs, ys = np.meshgrid(np.arange(1280.0), np.arange(720.0))
+    straight = cv2.undistortPoints(np.stack([xs, ys], -1).reshape(-1, 1, 2), K, dist)
+    views, (h, w) = [], board.shape
+    for _ in range(14):
+        R, _ = cv2.Rodrigues(rng.uniform(-0.5, 0.5, 3) * [1, 1, 0.4])
+        t = np.array([rng.uniform(-0.25, 0.25), rng.uniform(-0.12, 0.12), rng.uniform(1.4, 2.2)])
+        to_image = np.column_stack([R[:, 0], R[:, 1], t]) @ np.array([[1 / w, 0, -0.5], [0, 1 / w, -h / w / 2], [0, 0, 1]])
+        m = cv2.perspectiveTransform(straight, np.linalg.inv(to_image)).reshape(720, 1280, 2).astype(np.float32)
+        found = find_board(cv2.remap(board, m[..., 0], m[..., 1], cv2.INTER_LINEAR, borderValue=128))
+        if found:
+            views.append(found)
+    lens, err = solve_lens(views, size)
+    print(len(views), "views, error", err, lens)
+    assert len(views) >= 8 and err < 0.5
+    assert abs(lens["K"][0][0] / f - 1) < 0.01 and abs(lens["dist"][0] + 0.15) < 0.03

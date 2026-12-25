@@ -1,0 +1,90 @@
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from snapshot.players import Invalid, Store
+
+SETUP = {"source": "camera", "mode": "free", "goalie": "junior", "distance": 18}
+
+
+@pytest.fixture
+def store():
+    return Store(":memory:")
+
+
+def shoot(store, pid, result, mph=50, **kw):
+    store.add_shot(pid, {**SETUP, "x": 0.1, "y": 0.5, "mph": mph, "result": result, "part": "", **kw})
+
+
+def test_records_belong_to_each_player(store):
+    a, b = store.add("Ann"), store.add("Ben")
+    shoot(store, a, "goal", 61.5)
+    shoot(store, a, "miss", 72)
+    shoot(store, a, "save", None)
+    shoot(store, b, "goal", 44)
+    ann, ben = store.players("camera")
+    assert (ann["name"], ann["hardest"], ann["shots"], ann["goals"]) == ("Ann", 72, 3, 1)
+    assert (ben["name"], ben["hardest"]) == ("Ben", 44)
+
+
+def test_free_shoot_best_is_the_longest_goal_streak(store):
+    p = store.add("Ann")
+    for r in ["goal", "goal", "save", "goal", "goal", "goal", "post", "goal"]:
+        shoot(store, p, r)
+    shoot(store, p, "goal", mode="timed")
+    for _ in range(2):
+        shoot(store, p, "goal", goalie="pro")
+    assert store.player(p, "camera")["best"]["free"] == [
+        {"goalie": "junior", "distance": 18, "score": 3}, {"goalie": "pro", "distance": 18, "score": 2}]
+
+
+def test_timed_best_is_kept_per_goalie_and_distance(store):
+    p = store.add("Ann")
+    for score, goalie in [(400, "junior"), (950, "junior"), (700, "junior"), (300, "pro")]:
+        store.add_round(p, {**SETUP, "mode": "timed", "goalie": goalie, "score": score, "goals": 3, "shots": 9})
+    assert store.player(p, "camera")["best"]["timed"] == [
+        {"goalie": "junior", "distance": 18, "score": 950}, {"goalie": "pro", "distance": 18, "score": 300}]
+
+
+def test_mouse_shots_never_set_real_records(store):
+    p = store.add("Ann")
+    shoot(store, p, "goal", 90, source="mouse")
+    assert store.player(p, "camera")["hardest"] is None
+    assert store.player(p, "mouse")["hardest"] == 90
+
+
+def test_names(store):
+    p = store.add("  Ann   Lee ")
+    assert store.player(p, "camera")["name"] == "Ann Lee"
+    for bad in ["ann lee", "", "x" * 21, None]:
+        with pytest.raises(Invalid):
+            store.add(bad)
+    store.rename(p, "Annie")
+    assert store.player(p, "camera")["name"] == "Annie"
+
+
+def test_removing_a_player_removes_only_their_history(store):
+    a, b = store.add("Ann"), store.add("Ben")
+    shoot(store, a, "goal")
+    shoot(store, b, "goal")
+    store.remove(a)
+    assert [p["name"] for p in store.players("camera")] == ["Ben"]
+    assert len(store.export_csv().strip().splitlines()) == 2
+    with pytest.raises(Invalid):
+        shoot(store, a, "goal")
+
+
+@pytest.mark.parametrize("bad", [{"mph": 400}, {"mph": "fast"}, {"mph": float("nan")}, {"x": None}, {"source": "x"}, {"distance": 19}])
+def test_bad_shots_are_refused(store, bad):
+    with pytest.raises(Invalid):
+        shoot(store, store.add("Ann"), "goal", **bad)
+
+
+def test_history_survives_a_restart(tmp_path):
+    path = tmp_path / "data" / "s.db"
+    first = Store(path)
+    shoot(first, first.add("Ann"), "goal", 66)
+    first.db.close()
+    assert Store(path).players("camera")[0]["hardest"] == 66
