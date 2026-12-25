@@ -1,0 +1,101 @@
+"""Renders what the two cameras would see, so the tracker can be tested without hardware."""
+from math import hypot
+
+import cv2
+import numpy as np
+
+from .config import MPH
+
+G = 9.81
+SIZE = (1280, 800)
+
+
+class Camera:
+    def __init__(self, eye, target, hfov_deg):
+        eye, target = np.array(eye, float), np.array(target, float)
+        f = target - eye
+        f /= np.linalg.norm(f)
+        r = np.cross(f, [0, 1, 0])
+        r /= np.linalg.norm(r)
+        self.R, self.eye = np.stack([r, -np.cross(r, f), f]), eye
+        self.f = SIZE[0] / 2 / np.tan(np.radians(hfov_deg) / 2)
+
+    def project(self, pts):
+        c = (np.atleast_2d(pts) - self.eye) @ self.R.T
+        z = np.maximum(c[:, 2:], 0.05)
+        return c[:, :2] / z * self.f + np.array(SIZE) / 2, c[:, 2]
+
+
+class SyntheticVenue:
+    def __init__(self, venue, seed=0):
+        self.venue = venue
+        D = venue["puck_to_tarp"]
+        c = venue["side_camera"]
+        self.cams = {
+            "side": Camera((venue["puck_x"] + c["right_of_shooting_line"], c["height"], c["from_tarp"]),
+                           (venue["puck_x"], 0.7, c["from_tarp"]), 72),
+            "tarp": Camera((1.3, 2.3, 3.4), (0, 0.7, 0), 52),
+        }
+        self.rng = np.random.default_rng(seed)
+        self.noise = [np.clip(self.rng.normal(0, 4, SIZE[::-1]), -20, 20).astype(np.int8) for _ in range(5)]
+        ramp = np.linspace(-25, 25, SIZE[0])[None, :]
+        self.base = np.clip(170 + ramp + np.zeros(SIZE[::-1]), 0, 255).astype(np.uint8)
+        a = np.linspace(0, 2 * np.pi, 16, endpoint=False)
+        ring = np.stack([0.0381 * np.cos(a), 0 * a, 0.0381 * np.sin(a)], 1)
+        self.disc = np.concatenate([ring + [0, 0.0127, 0], ring - [0, 0.0127, 0]])
+
+    def calibration(self):
+        D = self.venue["puck_to_tarp"]
+        tarp = np.array([[-1.2, 1.4], [1.2, 1.4], [1.2, 0], [-1.2, 0]], float)
+        side = np.array([[1, 0], [D - 1, 0], [D - 1, 1.2], [1, 1.2]], float)
+        x0 = self.venue["puck_x"]
+        p3 = {"tarp": [(x, y, 0) for x, y in tarp], "side": [(x0, h, d) for d, h in side]}
+        plane = {"tarp": tarp, "side": side}
+        return {k: cv2.findHomography(self.cams[k].project(p3[k])[0], plane[k])[0].tolist() for k in p3}
+
+    def shot(self, x, y, mph, t0):
+        """Puck path: position at time t. Average speed to the tarp is `mph`."""
+        D, x0 = self.venue["puck_to_tarp"], self.venue["puck_x"]
+        T = hypot(D, x - x0, y - 0.0127) / (mph * MPH)
+        v = np.array([(x - x0) / T, (y - 0.0127) / T + G * T / 2, -D / T])
+        hit = np.array([x, y, 0.0])
+
+        def at(t):
+            s = t - t0
+            if s < 0:
+                return np.array([x0, 0.0127, D + 0.02])
+            if s < T:
+                return np.array([x0, 0.0127, D]) + v * s - [0, G * s * s / 2, 0]
+            s -= T  # the tarp soaks up most of the energy and the puck drops
+            p = hit + np.array([v[0] * 0.05, -0.4, 0.9]) * s - [0, G * s * s / 2, 0]
+            return np.array([p[0], max(p[1], 0.0127), p[2] if p[1] > 0.0127 else 0.35])
+
+        at.impact = t0 + T
+        at.launch_speed = float(np.linalg.norm(v))
+        return at
+
+    def frame(self, name, t, puck=None, t0=None, exposure=0.0006):
+        cam, img = self.cams[name], self.base.copy()
+        if puck:
+            pts = np.concatenate([self.disc + puck(t + e) for e in (0, exposure / 2, exposure)])
+            uv, z = cam.project(pts)
+            if (z > 0.1).all():
+                cv2.fillConvexPoly(img, cv2.convexHull((uv * 16).astype(np.int32)), 28, cv2.LINE_AA, 4)
+        if t0 is not None and name == "side" and abs(t - t0) < 0.25:
+            # The stick swings through: dark, fast and close to the puck at release.
+            D, a = self.venue["puck_to_tarp"], (t - t0) * 9
+            tip = np.array([0, 0.05 + 0.35 * min(abs(a), 2) ** 2, D + 0.05 - 0.8 * np.sin(np.clip(a, -1.5, 1.5))])
+            grip = np.array([0, 1.1, D + 0.6])
+            quad = [tip + [0, 0.05, 0], tip - [0, 0.04, 0], grip, grip + [0, 0.04, 0]]
+            cv2.fillConvexPoly(img, cam.project(quad)[0].astype(np.int32), 40)
+        noise = self.noise[self.rng.integers(5)]
+        return cv2.add(img, noise, dtype=cv2.CV_8U)
+
+
+def frames(scene, shot=None, t0=None, start=0.0, end=1.0, fps=120, jitter=0.0):
+    """Yields (camera, image, true time, arrival time) in order. The cameras are not synchronised."""
+    offsets = {"side": 0.0, "tarp": 0.37 / fps}
+    for i in range(int((end - start) * fps)):
+        for name, off in offsets.items():
+            t = start + i / fps + off
+            yield name, scene.frame(name, t, shot, t0), t, t + abs(scene.rng.normal(0, jitter))

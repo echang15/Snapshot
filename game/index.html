@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Snapshot</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+</head>
+<body>
+<main id="stage">
+  <canvas id="view"></canvas>
+  <section id="left" class="panel">
+    <div class="big"><span id="speed">--</span><small>mph</small></div>
+    <div id="result" aria-live="polite">Ready</div>
+    <dl>
+      <dt>Goals</dt><dd id="goals">0</dd>
+      <dt>On net</dt><dd id="onnet">0</dd>
+      <dt>Shots</dt><dd id="shots">0</dd>
+      <dt>Average</dt><dd id="avg">--</dd>
+      <dt>Hardest</dt><dd id="top">--</dd>
+    </dl>
+  </section>
+  <section id="right" class="panel">
+    <div id="game" hidden>
+      <div class="big"><span id="clock">60</span><small>sec</small></div>
+      <div class="score"><span id="score">0</span> pts</div>
+      <div id="streak"></div>
+    </div>
+    <canvas id="chart" width="300" height="236"></canvas>
+    <div class="key"><i class="g"></i>goal <i class="s"></i>save <i class="m"></i>post or miss</div>
+  </section>
+  <div id="center" hidden></div>
+  <div id="power" hidden><i></i></div>
+  <div id="link"></div>
+  <nav id="menu">
+    <button data-act="free"><b>1</b> Free shoot</button>
+    <button data-act="timed"><b>2</b> 60-second challenge</button>
+    <button data-act="level"><b>G</b> Goalie: <span id="level"></span></button>
+    <button data-act="distance"><b>D</b> Shot from: <span id="distance"></span></button>
+    <button data-act="full"><b>F</b> Full screen</button>
+    <button data-act="export"><b>E</b> Export CSV</button>
+    <button data-act="reset"><b>R</b> Clear stats</button>
+  </nav>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>

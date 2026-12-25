@@ -1,0 +1,25 @@
+{
+  "venue": {
+    "puck_to_tarp_ft": 15.0,
+    "puck_x_ft": 0.0,
+    "view_height_ft": 2.0,
+    "image_width_ft": 8.0,
+    "image_height_ft": 4.5,
+    "image_bottom_ft": 0.0
+  },
+  "side_camera_ft": { "from_tarp": 7.5, "height": 3.0, "right_of_shooting_line": 11.0 },
+  "cameras": {
+    "tarp": { "index": 0, "width": 1280, "height": 800, "fps": 120, "exposure": -10 },
+    "side": { "index": 1, "width": 1280, "height": 800, "fps": 120, "exposure": -10 }
+  },
+  "side_marks_ft": [[3, 0], [11, 0], [11, 4], [3, 4]],
+  "tracking": {
+    "threshold": 45,
+    "min_area_px": 25,
+    "max_area_px": 6000,
+    "stick_zone_ft": 3.0,
+    "min_speed_mph": 10,
+    "max_speed_mph": 120
+  },
+  "port": 8000
+}

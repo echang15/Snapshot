@@ -1,0 +1,46 @@
+import argparse
+
+from . import config
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="python -m snapshot", description="Hockey shooting trainer")
+    ap.add_argument("--no-browser", action="store_true", help="don't open the game automatically")
+    sub = ap.add_subparsers(dest="cmd")
+    sub.add_parser("mouse", help="play with the mouse, no cameras (default)")
+    sub.add_parser("play", help="play with the cameras")
+    sub.add_parser("synthetic", help="demo: simulated camera footage through the real tracker")
+    sub.add_parser("cameras", help="list connected cameras")
+    c = sub.add_parser("calibrate", help="calibrate a camera")
+    c.add_argument("camera", choices=["tarp", "side"])
+    c.add_argument("--click", action="store_true", help="tarp: click the image corners instead of using the pattern")
+    r = sub.add_parser("record", help="record both cameras to clips/<name>")
+    r.add_argument("name")
+    r.add_argument("--seconds", type=float, default=20)
+    p = sub.add_parser("replay", help="run a recorded clip through the tracker and game")
+    p.add_argument("name")
+    a = ap.parse_args()
+    cfg = config.load()
+
+    if a.cmd == "cameras":
+        from .capture import list_cameras
+        list_cameras()
+    elif a.cmd == "record":
+        from .capture import record
+        record(cfg, a.name, a.seconds)
+    elif a.cmd == "calibrate":
+        from . import calibrate
+        if a.camera == "side":
+            calibrate.calibrate_side(cfg)
+        elif a.click:
+            calibrate.calibrate_tarp_click(cfg)
+        else:
+            calibrate.calibrate_tarp_auto(cfg)
+    else:
+        from .server import serve
+        source = {None: "mouse", "play": "cameras"}.get(a.cmd, a.cmd)
+        serve(cfg, source, getattr(a, "name", None), not a.no_browser)
+
+
+if __name__ == "__main__":
+    main()
