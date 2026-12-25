@@ -1,0 +1,23 @@
+// The goalie's 3D skeleton for a 2D pose from sim.js. Used by the game and by
+// tools/build_goalie.py, so the model is built in the same pose it is animated from.
+const UPPER = 0.31, FORE = 0.30;
+
+export function skeleton(pose) {
+  const b = pose.butterfly || 0, neck = [0, pose.neck[1], 0.0], hip = [0, pose.hip[1], -0.13];
+  const arm = (hand, s) => {
+    const sh = [s * 0.205, pose.neck[1] - 0.06, -0.035], h = [pose[hand][0], pose[hand][1], 0.05];
+    const d = h.map((v, i) => v - sh[i]), len = Math.hypot(...d), reach = Math.min(len, (UPPER + FORE) * 0.995);
+    const wrist = sh.map((v, i) => v + d[i] / len * reach);
+    // Elbow: out to the side, a little down and back, at the distance the arm bones allow.
+    const a = (UPPER ** 2 - FORE ** 2 + reach ** 2) / (2 * reach), bend = Math.sqrt(Math.max(0, UPPER ** 2 - a ** 2));
+    const u = d.map((v) => v / len), hint = [s * 1, -0.35, -0.55], along = hint.reduce((t, v, i) => t + v * u[i], 0);
+    const side = hint.map((v, i) => v - along * u[i]), n = Math.hypot(...side) || 1;
+    return { shoulder: sh, elbow: sh.map((v, i) => v + u[i] * a + side[i] / n * bend), wrist };
+  };
+  const leg = (top, toe, s) => ({
+    top: [top[0], top[1], 0.05], toe: [toe[0], toe[1], 0.05 + 0.05 * (1 - b)],
+    hip: [s * 0.115, pose.hip[1] - 0.02, -0.13], knee: [top[0] - s * 0.01, top[1] - 0.07 * (1 - b), -0.05],
+  });
+  return { neck, hip, head: [0, pose.head[1], 0.05], blocker: arm('blocker', -1), glove: arm('glove', 1),
+    left: leg(pose.lPadTop, pose.lPadToe, -1), right: leg(pose.rPadTop, pose.rPadToe, 1) };
+}

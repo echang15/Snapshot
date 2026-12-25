@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 const venue = await fetch('/api/venue').then((r) => r.json());
 const LEVEL_KEYS = Object.keys(LEVELS), DISTANCES = [18, 25, 35], ROUND = 60;
 const store = (k, v) => { try { return v === undefined ? JSON.parse(localStorage.getItem('snapshot.' + k)) : localStorage.setItem('snapshot.' + k, JSON.stringify(v)); } catch { return null; } };
-const settings = { level: 'junior', distance: 18, ...store('settings') };
+const settings = { level: 'college', distance: 18, ...store('settings') };
 
 // ---- Rendering. The tarp is treated as a window into the rink, seen from the
 // low behind the puck, so whatever is at the tarp plane (the goalie, by default) is life-size.
@@ -18,7 +18,8 @@ renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMa
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
 const eye = new THREE.Vector3(venue.puckX, venue.viewHeight, venue.puckToTarp);
 camera.position.copy(eye);
-const rink = buildRink(scene, renderer), goalie = new Goalie(); scene.add(goalie.group);
+const rink = buildRink(scene, renderer);
+const goalie = await Goalie.load(renderer.capabilities.getMaxAnisotropy()); scene.add(goalie.group);
 const puck = new THREE.Mesh(new THREE.CylinderGeometry(PUCK.r, PUCK.r, PUCK.halfH * 2, 28), new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.6 }));
 puck.castShadow = true; puck.visible = false; scene.add(puck);
 
@@ -34,6 +35,7 @@ addEventListener('resize', resize); resize();
 
 // ---- Game state
 let place, stance, live = null, mode = 'free', round = null, lamp = 0, bannerTimer;
+const padSpot = new THREE.Vector3(venue.puckX, 0, venue.puckToTarp); // where the real puck waits
 let easeFrom = null, easeT = 0, shownPose = null;
 let input = 'mouse', noticeTimer; // input: where shots come from, as the server reports it
 let shots = []; // this session's shots, all players; the full history is on the server
@@ -65,7 +67,7 @@ function finish(s) {
   const { result, part, net } = s.outcome, inPlay = !round || round.state === 'running';
   play(result === 'save' && part === 'glove' ? 'glove' : result);
   if (result === 'goal') lamp = 1;
-  const labels = { goal: 'Goal!', save: { glove: 'Glove save', blocker: 'Blocker save', pads: 'Pad save', stick: 'Stick save', mask: 'Off the mask' }[part] || 'Body save', post: 'Off the post', miss: 'Missed the net' };
+  const labels = { goal: 'Goal!', save: { glove: 'Glove save', blocker: 'Blocker save', pads: 'Pad save', stick: 'Stick save', skate: 'Skate save', mask: 'Off the mask' }[part] || 'Body save', post: 'Off the post', miss: 'Missed the net' };
   showResult(labels[result], result === 'goal' ? 'goal' : result === 'save' ? 'save' : 'none', s.speed);
   if (inPlay) {
     const source = s.simulated ? 'mouse' : input;
@@ -236,7 +238,7 @@ renderer.setAnimationLoop((now) => {
     for (const k in pose) out[k] = Array.isArray(pose[k]) ? pose[k].map((v, i) => easeFrom[k][i] + (v - easeFrom[k][i]) * e) : easeFrom[k] + (pose[k] - easeFrom[k]) * e;
     pose = out;
   }
-  shownPose = pose; goalie.update(pose, place.goalieZ, now / 1000);
+  shownPose = pose; goalie.update(pose, place.goalieZ, now / 1000, puck.visible ? puck.position : padSpot);
   lamp = Math.max(0, lamp - dt / 1.8); rink.setLamp(lamp > 0 ? 0.6 + 0.4 * Math.sin(now / 60) : 0);
   renderer.render(scene, camera);
 });

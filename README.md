@@ -103,7 +103,10 @@ Recalibrate whenever a camera, the projector or the tarp moves.
 | Path | Purpose |
 |---|---|
 | `game/sim.js` | Physics, goalie, scoring |
-| `game/goalie.js`, `rink.js`, `main.js` | 3D model, arena, game loop and stats |
+| `game/goalie.js`, `rig.js`, `assets/` | The goalie: animation, skeleton, models |
+| `game/rink.js`, `main.js` | Arena; game loop and stats |
+| `tools/build_goalie.py` | Builds the goalie's gear and jersey. Edit its colours to match your team |
+| `tools/check_outline.cjs` | Checks that the visible goalie matches the scoring |
 | `game/players.js`, `snapshot/players.py` | Players screen; saved shots and records |
 | `snapshot/geometry.py` | Lens correction and camera position |
 | `snapshot/tracking.py` | Finds the puck; works out release, speed and impact |

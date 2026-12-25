@@ -2,6 +2,8 @@
 // unit-tested. Metres and seconds. Origin: floor at the centre of the tarp.
 // +x = shooter's right, +y = up, +z = from the tarp toward the shooter.
 
+import { skeleton } from './rig.js';
+
 export const FT = 0.3048;
 export const MPH = 0.44704;
 export const G = 9.81;
@@ -54,20 +56,22 @@ export function makeShot(place, x, y, speed) {
 // Poses are 2D joints (x right, y up) in the goalie's plane, relative to his centre.
 // He catches with his left hand, which is on the shooter's right.
 const READY = {
-  head: [0, 1.20], neck: [0, 0.97], hip: [0, 0.68],
+  head: [0, 1.17], neck: [0, 0.97], hip: [0, 0.68],
   lPadTop: [-0.19, 0.70], lPadToe: [-0.31, 0.13],
   rPadTop: [0.19, 0.70], rPadToe: [0.31, 0.13],
   blocker: [-0.50, 0.68], glove: [0.52, 0.74],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
 const BUTTERFLY = {
-  head: [0, 1.02], neck: [0, 0.78], hip: [0, 0.42],
-  lPadTop: [-0.10, 0.17], lPadToe: [-0.76, 0.14],
-  rPadTop: [0.10, 0.17], rPadToe: [0.76, 0.14],
+  head: [0, 0.98], neck: [0, 0.78], hip: [0, 0.48],
+  lPadTop: [-0.10, 0.17], lPadToe: [-0.68, 0.14],
+  rPadTop: [0.10, 0.17], rPadToe: [0.68, 0.14],
   blocker: [-0.50, 0.52], glove: [0.52, 0.58],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
-export const SIZE = { head: 0.135, torso: 0.215, arm: 0.085, pad: 0.14, glove: 0.165, blocker: 0.10, blockerHalf: 0.14, blade: 0.045, shaft: 0.018 };
+export const SIZE = { head: 0.112, torso: 0.185, shoulder: 0.095, arm: 0.072, skate: 0.045, pad: 0.14, glove: 0.165, blocker: 0.10, blockerHalf: 0.10, blade: 0.042, paddle: 0.036, shaft: 0.015 };
+
+export const STICK = 0.80; // blade to blocker hand, m
 
 /** The set position he holds before a shot. Varied so the openings change every time. */
 export function setStance(level, place, rng = Math.random) {
@@ -118,6 +122,13 @@ export function poseAt(plan, stance, t) {
       if (d > 1e-6) pose[plan.hand] = mix2(from, to, Math.min(1, level.hand * dt / d));
     }
   }
+  // The stick has a fixed length: once his blocker hand is too high, the blade leaves the ice with it.
+  const lift = Math.hypot(pose.bladeA[0] - pose.blocker[0], pose.bladeA[1] - pose.blocker[1]) - STICK;
+  if (lift > 0) {
+    const [bx, by] = pose.blocker, k = STICK / (STICK + lift), len = pose.bladeB[0] - pose.bladeA[0];
+    pose.bladeA = [bx + (pose.bladeA[0] - bx) * k, by + (pose.bladeA[1] - by) * k];
+    pose.bladeB = [pose.bladeA[0] + len, pose.bladeA[1]];
+  }
   pose.x = x;
   pose.butterfly = u;
   return pose;
@@ -129,22 +140,29 @@ function segDist(p, a, b) {
   return Math.hypot(p[0] - a[0] - u * vx, p[1] - a[1] - u * vy);
 }
 
-/** Everything that can stop a puck: [name, from, to, radius]. The 3D model uses the same joints. */
+/**
+ * Everything that can stop a puck: [name, from, to, radius]. These follow the outline of the 3D
+ * model, so the gaps you see are the gaps that score. tools/check_outline.cjs measures the match.
+ */
 export function bodyParts(pose) {
-  const s = SIZE, up = [0, s.blockerHalf];
-  const lSh = [-0.22, pose.neck[1] - 0.05], rSh = [0.22, pose.neck[1] - 0.05];
-  const b = pose.blocker;
+  const s = SIZE, k = skeleton(pose), b = pose.blocker, half = s.blockerHalf, [nx, ny] = pose.neck, down = pose.butterfly || 0;
+  const up = [b[0] - pose.bladeA[0], b[1] - pose.bladeA[1]], n = Math.hypot(...up), knob = [b[0] + up[0] / n * 0.58, b[1] + up[1] / n * 0.58];
+  const skate = (toe, side) => [[toe[0] + side * 0.05, 0.05], [toe[0] + side * (0.05 + 0.15 * down), 0.05 + 0.03 * down]];
   return [
     ['glove', pose.glove, pose.glove, s.glove],
-    ['blocker', [b[0] - up[0], b[1] - up[1]], [b[0], b[1] + up[1]], s.blocker],
+    ['blocker', [b[0], b[1] - half], [b[0], b[1] + half], s.blocker],
     ['pads', pose.lPadTop, pose.lPadToe, s.pad],
     ['pads', pose.rPadTop, pose.rPadToe, s.pad],
+    ['skate', ...skate(pose.lPadToe, -1), s.skate],
+    ['skate', ...skate(pose.rPadToe, 1), s.skate],
     ['stick', pose.bladeA, pose.bladeB, s.blade],
-    ['stick', pose.bladeA, b, s.shaft],
-    ['mask', pose.head, pose.head, s.head],
-    ['body', pose.neck, pose.hip, s.torso],
-    ['arm', lSh, b, s.arm],
-    ['arm', rSh, pose.glove, s.arm],
+    ['stick', pose.bladeA, b, s.paddle],
+    ['stick', b, knob, s.shaft],
+    ['mask', [pose.head[0], pose.head[1] - 0.045], [pose.head[0], pose.head[1] + 0.045], s.head],
+    ['body', [nx, ny - 0.11], [pose.hip[0], pose.hip[1] + 0.02], s.torso],
+    ['body', [nx - 0.17, ny - 0.065], [nx + 0.17, ny - 0.065], s.shoulder],
+    ['arm', k.blocker.shoulder, k.blocker.elbow, s.arm], ['arm', k.blocker.elbow, k.blocker.wrist, s.arm],
+    ['arm', k.glove.shoulder, k.glove.elbow, s.arm], ['arm', k.glove.elbow, k.glove.wrist, s.arm],
   ];
 }
 
