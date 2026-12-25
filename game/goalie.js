@@ -8,10 +8,21 @@ import { skeleton } from './rig.js';
 const FILES = ['padLeft', 'padRight', 'skateLeft', 'skateRight', 'glove', 'blocker', 'stick', 'blade', 'mask', 'pants', 'collar', 'jersey'];
 const UP = new THREE.Vector3(0, 1, 0), vec = (a) => new THREE.Vector3(...a);
 
+/** Skin lets light through: it carries on past the shadow edge, redder as it goes. */
+function skin(m) {
+  m.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace('vec3 irradiance = dotNL * directLight.color;',
+      `float facing = dot( geometryNormal, directLight.direction );
+      vec3 through = vec3( 0.38, 0.16, 0.09 ), soft = clamp( ( facing + through ) / ( 1.0 + through ), 0.0, 1.0 );
+      reflectedLight.directDiffuse += max( soft * soft - dotNL, 0.0 ) * directLight.color * BRDF_Lambert( material.diffuseColor );
+      vec3 irradiance = dotNL * directLight.color;`));
+  };
+}
+
 /** The teammate who stands in front of the net on point shots. */
 export async function loadSkater() {
   const { scene } = await new GLTFLoader().loadAsync('assets/skater.glb');
-  scene.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = !o.material.transparent; });
+  scene.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = !o.material.transparent; if (/Skin$/.test(o.material.name)) skin(o.material); } });
   return scene;
 }
 
@@ -31,6 +42,7 @@ export class Goalie {
           o.castShadow = o.receiveShadow = true; o.frustumCulled = false;
           if (o.material.map) o.material.map.anisotropy = maxAnisotropy;
           if (/^(pad|blockerBoard|stickShaft|gloveShell)/.test(o.material.name)) o.material.color.setScalar(1.22); // gear is brighter than cloth
+          if (/Skin$/.test(o.material.name)) skin(o.material);
           if (o.material.metalness > 0.5) o.material.envMapIntensity = 1.6;
         }
         if (o.isBone) g.part[o.name] = o;

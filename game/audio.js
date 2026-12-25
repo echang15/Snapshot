@@ -1,8 +1,11 @@
 // Synthesised rink sounds, so there are no audio files to ship.
-let ctx, noise;
+let ctx, noise, out, level = 1;
+/** 0 is silent, 1 is full. Takes effect at once, even on a sound that is playing. */
+export function setVolume(v) { level = v; if (out) out.gain.value = v; }
 export function unlock() {
   if (!ctx) {
     ctx = new AudioContext();
+    out = ctx.createGain(); out.gain.value = level; out.connect(ctx.destination);
     noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -12,7 +15,7 @@ export function unlock() {
 function env(peak, len, delay = 0) {
   const g = ctx.createGain(), t = ctx.currentTime + delay;
   g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.001, t + len);
-  g.connect(ctx.destination); return g;
+  g.connect(out); return g;
 }
 function tone(freq, type, peak, len) {
   const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq;

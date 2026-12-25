@@ -182,7 +182,7 @@ const BUTTERFLY = {
   blocker: [-0.50, 0.52], glove: [0.52, 0.58],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
-export const SIZE = { head: 0.112, torso: 0.185, shoulder: 0.095, arm: 0.072, skate: 0.045, pad: 0.14, glove: 0.165, blocker: 0.10, blockerHalf: 0.10, blade: 0.042, paddle: 0.036, shaft: 0.015 };
+export const SIZE = { head: 0.112, torso: 0.185, hips: 0.15, thigh: 0.115, shoulder: 0.095, arm: 0.072, skate: 0.045, pad: 0.14, glove: 0.165, blocker: 0.10, blockerHalf: 0.10, blade: 0.042, paddle: 0.036, shaft: 0.015 };
 
 export const STICK = 0.80; // blade to blocker hand, m
 
@@ -297,6 +297,8 @@ export function bodyParts(pose) {
     ['stick', b, knob, s.shaft],
     ['mask', [pose.head[0], pose.head[1] - 0.045], [pose.head[0], pose.head[1] + 0.045], s.head],
     ['body', [nx, ny - 0.11], [pose.hip[0], pose.hip[1] + 0.02], s.torso],
+    ['body', [pose.hip[0] - 0.12, pose.hip[1]], [pose.hip[0] + 0.12, pose.hip[1]], s.hips],
+    ...[k.left, k.right].map(({ hip, knee }) => ['body', hip, knee, s.thigh]),
     ['body', [nx - 0.17, ny - 0.065], [nx + 0.17, ny - 0.065], s.shoulder],
     ['arm', k.blocker.shoulder, k.blocker.elbow, s.arm], ['arm', k.blocker.elbow, k.blocker.wrist, s.arm],
     ['arm', k.glove.shoulder, k.glove.elbow, s.arm], ['arm', k.glove.elbow, k.glove.wrist, s.arm],

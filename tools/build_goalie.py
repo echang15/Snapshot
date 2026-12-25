@@ -513,33 +513,91 @@ def blade():
     return combine("blade", [surface("bladeTape", field, (-0.04, -0.01, -0.03), (0.41, 0.10, 0.07), 0.003, material("bladeTape", c), c, 12000)])
 
 
-def face(p):
-    """A head, seen from the front. Origin at the head joint."""
-    d = join(ball(p, (0, 0.020, -0.035), (0.076, 0.105, 0.095)), ball(p, (0, -0.055, -0.010), (0.052, 0.052, 0.062)), 0.05)
-    d = join(d, tube(p, (0, 0.022, 0.052), (0, -0.018, 0.074), 0.009, 0.014), 0.014)  # nose
-    d = join(d, tube(p, (-0.045, 0.040, 0.042), (0.045, 0.040, 0.042), 0.011), 0.020)  # brow
-    for s in (-1, 1):
-        d = cut(d, ball(p, (s * 0.031, 0.017, 0.066), (0.019, 0.012, 0.020)), 0.012)
-        d = join(d, ball(p, (s * 0.030, 0.017, 0.040), 0.0125), 0.002)
-        d = join(d, ball(p, (s * 0.044, -0.018, 0.026), (0.020, 0.016, 0.020)), 0.02)
-    return join(d, tube(p, (0, -0.06, -0.05), (0, -0.16, -0.075), 0.058), 0.03)
+def person(name, at, hair, stubble, seed):
+    """A realistic head (tools/head, made by prepare_head.py) with the middle of its eyes at `at`."""
+    d, folder, rng = np.load(ROOT / "tools" / "head" / f"{name}.npz"), ROOT / "tools" / "head", np.random.default_rng(seed)
+    at = np.array(at, np.float32) + [0, 0, 0.088]  # stored relative to the tip of the nose
+    skin = cv2.resize(cv2.imread(str(folder / f"{name}_skin.jpg")), None, fx=2, fy=2, interpolation=cv2.INTER_LANCZOS4)[..., ::-1].astype(np.float32)
+    H, W = skin.shape[:2]
+    pix = lambda uv: np.stack([uv[..., 0] * W, (1 - uv[..., 1]) * H], -1).astype(np.float32)
+    c = Sheet(0, W / 7000, 0, H / 7000, max(W, H), rough=0.5)  # about 7 pixels per millimetre
+    c.shape, c.k, c.color = (H, W), 7000, skin
+    c.height, c.rough, c.detail = np.zeros((H, W), np.float32), np.full((H, W), 0.47, np.float32), np.zeros((H, W, 2), np.float32)
 
+    # Where on the face each pixel lies, so that things can be painted by position.
+    place, corners = np.zeros((H, W, 3), np.float32), pix(d["uv"])
+    for tri, q in zip(d["v"][d["f"]], corners):
+        cv2.fillConvexPoly(place, np.int32(q.round()), tri.mean(0).tolist())
+    x, y, z = np.moveaxis(cv2.GaussianBlur(place, (0, 0), 9), -1, 0)
+    step = lambda a, lo, hi: np.clip((a - lo) / (hi - lo), 0, 1)
+    side = np.abs(x)
 
-def face_sheet(beard=False):
-    f = Sheet(-0.09, 0.09, -0.17, 0.14, 1024, (196, 146, 122), 0.55)
-    red = np.exp(-(((np.abs(f.X) - 0.042) / 0.02) ** 2 + ((f.Y + 0.018) / 0.018) ** 2)) + np.exp(-((f.X / 0.012) ** 2 + ((f.Y + 0.016) / 0.012) ** 2))
-    f.color += red[..., None] * np.array((14, -20, -18))
-    f.fill(np.exp(-((f.X / 0.021) ** 2 + ((f.Y + 0.046) / 0.0065) ** 2) ** 2), (158, 92, 84))
-    f.color *= (1 - (0.62 if beard else 0.35) * np.clip((-0.045 - f.Y) / 0.03, 0, 1) * np.clip(noise(f.shape, 2, 2) * 0.3 + 0.7, 0, 1))[..., None]  # stubble
-    for s in (-1, 1):
-        ex, ey = f.X - s * 0.0305, f.Y - 0.017
-        f.fill(1.0 * ((ex / 0.0125) ** 2 + (ey / 0.0042) ** 2 < 1), (222, 216, 208), 0, 0.15)
-        f.fill(1.0 * ((ex ** 2 + ey ** 2 < 0.0052 ** 2) & (np.abs(ey) < 0.0041)), (62, 78, 92), 0, 0.1)
-        f.fill(1.0 * (ex ** 2 + ey ** 2 < 0.0024 ** 2), (8, 8, 9), 0, 0.1)
-        f.line([(s * 0.018, 0.0235), (s * 0.031, 0.0255), (s * 0.043, 0.0215)], 0.0025, 0, (52, 34, 28), 0.8)
-        f.line([(s * 0.013, 0.037), (s * 0.032, 0.043), (s * 0.050, 0.038)], 0.007, 0.3, (72, 48, 34), 0.75)
-    f.height += 0.08 * noise(f.shape, 3, 2)
-    return f
+    # Eyebrows, carried over from their own texture.
+    brow = cv2.cvtColor(cv2.imread(str(folder / f"{name}_brow.png"), cv2.IMREAD_UNCHANGED), cv2.COLOR_BGRA2RGBA).astype(np.float32)
+    hairs, bh, bw = np.zeros((H, W), np.float32), *brow.shape[:2]
+    for q0, q1 in zip(d["brow_from"], d["brow_to"]):
+        q0, q1 = np.stack([q0[:, 0] * bw, (1 - q0[:, 1]) * bh], -1).astype(np.float32), pix(q1)
+        lo, hi = np.floor(q1.min(0)).astype(int) - 1, np.ceil(q1.max(0)).astype(int) + 2
+        lo, hi = np.maximum(lo, 0), np.minimum(hi, (W, H))
+        if (hi <= lo).any() or abs(np.linalg.det(np.c_[q0, np.ones(3)])) < 1e-3:
+            continue
+        size, hole = tuple(int(n) for n in hi - lo), np.zeros((hi - lo)[::-1], np.uint8)
+        cv2.fillConvexPoly(hole, np.int32((q1 - lo).round()), 1)
+        part = cv2.warpAffine(brow[..., 3], cv2.getAffineTransform(q0, np.float32(q1 - lo)), size)
+        view = hairs[lo[1]:hi[1], lo[0]:hi[0]]
+        view[hole > 0] = part[hole > 0]
+    m = np.clip(hairs / 255 * 1.1, 0, 0.92)[..., None]
+    c.color = c.color * (1 - m) + np.array(hair, np.float32) * m
+    c.height += 0.25 * m[..., 0]
+
+    # Stubble: a blue-grey shadow under the skin, then thousands of short hairs. Not on the lips.
+    r, g, b = np.moveaxis(cv2.GaussianBlur(skin, (0, 0), 5), -1, 0)
+    lips = np.clip((r - g - 62) / 25, 0, 1) * (side < 0.034) * (z > -0.045)
+    jaw = step(y, -0.040 - 0.004, -0.053) * step(side, 0.0, 0.001)
+    cheek = step(y, -0.012 - 0.75 * np.maximum(0.066 - side, 0), -0.030 - 0.75 * np.maximum(0.066 - side, 0))
+    grows = np.maximum(jaw * step(y, -0.034, -0.046), cheek) * step(z, -0.108, -0.088) * step(y, -0.150, -0.118) * (1 - lips) * (place[..., 2] != 0)
+    grows = cv2.GaussianBlur(np.float32(grows), (0, 0), 7) * stubble
+    c.color = c.color * (1 - 0.30 * grows[..., None]) + np.array((62, 62, 66), np.float32) * 0.30 * grows[..., None]
+    ink = np.zeros((H, W), np.uint8)
+    pts = rng.uniform((0, 0), (W, H), (420000, 2))
+    for px, py in pts[rng.random(len(pts)) < grows[pts[:, 1].astype(int), pts[:, 0].astype(int)]]:
+        t, n = rng.normal(0.0, 0.35), rng.uniform(1.5, 4.5)  # the texture lies on its side: down the face is to the right
+        cv2.line(ink, (int(px), int(py)), (int(px + np.cos(t) * n), int(py + np.sin(t) * n)), int(rng.uniform(50, 150)), 1, cv2.LINE_AA)
+    m = ink.astype(np.float32)[..., None] / 255
+    c.color = c.color * (1 - m) + np.array(hair, np.float32) * 0.8 * m
+    c.height += 0.10 * m[..., 0]
+
+    # Skin relief: wrinkles and pores from the photograph, finer pores than it holds, and a shinier nose and brow.
+    light = skin.mean(-1)
+    c.height += np.clip(cv2.GaussianBlur(light, (0, 0), 1.5) - cv2.GaussianBlur(light, (0, 0), 9), -14, 14) * 0.010
+    c.height -= 0.035 * np.clip(noise((H, W), 5, 2), 0, 2)
+    c.color *= (1 + 0.022 * noise((H, W), 60, 3))[..., None]
+    c.rough -= 0.10 * np.exp(-(side / 0.016) ** 2) * step(y, -0.045, -0.03) + 0.14 * lips
+    c.rough += 0.12 * grows
+
+    def mesh(part, v, f, uv, mat, field=None):
+        me = bpy.data.meshes.new(part)
+        me.from_pydata(to_blender(v + at).tolist(), [], f.tolist())
+        me.uv_layers.new(name="UVMap").data.foreach_set("uv", uv.reshape(-1))
+        ob = bpy.data.objects.new(part, me)
+        bpy.context.collection.objects.link(ob)
+        finish(ob, mat, shade=field)
+        return ob
+
+    v = d["v"]
+    head = mesh(name + "Head", v, d["f"], d["uv"], material(name + "HeadSkin", c, shine=0.45))
+    apply(head, "SUBSURF", levels=1, render_levels=1)
+    e = Sheet(0, 1, 0, 1, 1024, rough=0.06)
+    e.color = cv2.resize(cv2.imread(str(folder / f"{name}_eye.jpg")), (1024, 1024))[..., ::-1].astype(np.float32) * 0.86
+    e.color = (e.color * 0.5 + e.color.mean(-1, keepdims=True) * 0.5) * np.array((1.0, 0.97, 0.93), np.float32)  # eyes are greyer than the texture
+    # The lids shade the top of the eyeball.
+    ey = d["eyes"]
+    mid = (ey[:, 1].min() + ey[:, 1].max()) / 2
+    eyes = mesh(name + "Eyes", ey, d["eye_f"], d["eye_uv"], material(name + "Eyes", e, coat=1.0, shine=0.5), 1 - 0.55 * np.clip((ey[:, 1] - mid) / 0.007, 0, 1))
+    tone = skin[int(H * 0.45):int(H * 0.55), int(W * 0.80):int(W * 0.95)].mean((0, 1))
+    low = at + [0, -0.075, -0.125]
+    neck = surface(name + "Neck", lambda p: tube(p, low, low + np.array([0, -0.10, -0.02]), 0.054, 0.060), tuple(low - [0.08, 0.17, 0.09]), tuple(low + [0.08, 0.07, 0.08]), 0.006, material(name + "NeckSkin", color=tone, rough=0.5), None, 3000)
+    return [head, eyes, neck]
 
 
 def mask():
@@ -567,11 +625,11 @@ def mask():
 
     def cage(p):
         bars = []
-        for y in (-0.034, -0.010, 0.014, 0.040):
+        for y in (-0.036, -0.012, 0.010, 0.050):  # cat-eye: nothing crosses his eyes
             w = 0.082 - 0.9 * max(0, abs(y - 0.005) - 0.02) ** 1.2
             xs = np.linspace(-w, w, 12)
             bars.append(path(p, np.stack([xs, y + 0.18 * xs ** 2 * (-1 if y > 0 else 1), front(xs, np.full(12, y)) + 0.010], 1), 0.0026))
-        for x in (-0.056, -0.029, 0.029, 0.056):
+        for x in (-0.062, -0.009, 0.009, 0.062):
             ys = np.linspace(-0.044, 0.066, 9)
             bars.append(path(p, np.stack([x * (1 - 1.2 * (ys - 0.012)), ys, front(np.full(9, x), ys) + 0.013], 1), 0.0026))
         t = np.linspace(0, 2 * np.pi, 40)
@@ -591,33 +649,31 @@ def mask():
     glow = np.exp(-((c.Y - 0.10) / 0.06) ** 2) + 0.7 * np.exp(-((np.abs(c.X) - 0.10) / 0.03) ** 2) * np.exp(-((c.Y + 0.01) / 0.05) ** 2)
     c.color = c.color + (base * glow)[..., None] * np.array((26, 84, 30), np.float32)
     c.color = c.color + (base * 16 * np.clip(noise(c.shape, 2, 1), 0, 2))[..., None] * np.array((0.8, 1.1, 0.6), np.float32)
-    c.text("31", (0, 0.128), 0.026, WHITE, 0, 0.1, 0.0, 0.3)
+    c.text("29", (0, 0.128), 0.026, WHITE, 0, 0.1, 0.0, 0.3)
     c.wear(12, 0.0)
-
-    f = face_sheet()
 
     lo, hi = (-0.135, -0.165, -0.175), (0.135, 0.175, 0.165)
     padding = lambda p: np.maximum(np.maximum(solid(p, -0.0075), -solid(p, -0.022)), p[..., 2] - 0.045)
     return combine("mask", [surface("maskShell", shell, lo, hi, 0.0027, material("maskShell", c, coat=1.0), c, 36000, 0.03),
                             surface("maskCage", cage, (-0.1, -0.06, 0.02), (0.1, 0.09, 0.165), 0.0016, material("maskCage", color=(214, 217, 220), rough=0.18, metal=1.0), None, 17000),
                             surface("maskPadding", padding, lo, hi, 0.005, material("maskPadding", color=(16, 17, 20), rough=0.95), None, 9000),
-                            surface("maskFace", face, lo, (0.135, 0.175, 0.1), 0.0026, material("maskFace", f), f, 14000, 0.03)])
+                            *person("goalie", (0, 0.029, 0.012), (46, 33, 25), 0.75, 1)])
 
 
 def pants():
     """A waist and two thighs, so the legs can fold into the butterfly. Built along y."""
-    c = Sheet(-0.2, 0.2, -0.3, 0.3, 768, BLACK, 0.55)
+    c = Sheet(-0.3, 0.3, -0.3, 0.3, 1024, BLACK, 0.55)
     c.height += 1.6 * noise(c.shape, 0.035 * c.k, 4) + 0.1 * noise(c.shape, 2, 1)
     m = material("pantsNylon", c, shine=0.25)
 
     def rumple(p):
         return 0.006 * np.sin(p[..., 1] * 60 + 9 * np.sin(p[..., 0] * 22 + 2) + 5 * np.sin(p[..., 2] * 17))
 
-    thigh = lambda p: tube(p, (0, -0.10, 0), (0, 0.11, 0), 0.088, 0.108) + rumple(p) * 0.7
-    waist = lambda p: join(ball(p, (0, 0.0, 0), (0.205, 0.135, 0.150)), ball(p, (0, 0.10, 0.01), (0.195, 0.10, 0.135)), 0.05) + rumple(p)
-    out = [combine("waist", [surface("waistNylon", waist, (-0.24, -0.17, -0.18), (0.24, 0.23, 0.18), 0.007, m, c, 14000)])]
+    thigh = lambda p: tube(p, (0, -0.10, 0), (0, 0.11, 0), 0.118, 0.122) + rumple(p) * 0.7
+    waist = lambda p: join(ball(p, (0, 0.0, -0.040), (0.255, 0.145, 0.130)), ball(p, (0, 0.10, -0.040), (0.215, 0.10, 0.105)), 0.05) + rumple(p)
+    out = [combine("waist", [surface("waistNylon", waist, (-0.32, -0.19, -0.23), (0.32, 0.24, 0.20), 0.007, m, c, 14000)])]
     for n in ("thighLeft", "thighRight"):
-        out.append(combine(n, [surface(n + "Nylon", thigh, (-0.14, -0.22, -0.14), (0.14, 0.25, 0.14), 0.007, m, c, 9000)]))
+        out.append(combine(n, [surface(n + "Nylon", thigh, (-0.17, -0.25, -0.17), (0.17, 0.28, 0.17), 0.007, m, c, 9000)]))
     return out
 
 
@@ -657,7 +713,7 @@ def jersey():
     mid = (neck + hip) / 2
 
     def body(p, grow=0.0):
-        d = join(ball(p, mid + [0, 0.075, 0.015], (0.185, 0.17, 0.125)), ball(p, mid + [0, -0.085, -0.02], (0.190, 0.19, 0.135)), 0.06)
+        d = join(ball(p, mid + [0, 0.075, 0.015], (0.185, 0.17, 0.125)), ball(p, mid + [0, -0.110, -0.065], (0.282, 0.20, 0.155)), 0.06)
         for a, s in arms:
             d = join(d, ball(p, np.array(a["shoulder"]) + [s * 0.0, 0.012, 0.005], (0.092, 0.080, 0.090)), 0.05)
             d = join(d, tube(p, a["shoulder"], a["elbow"], 0.070, 0.062), 0.03)
@@ -697,7 +753,7 @@ def jersey():
     for a, s in arms:  # the number on each upper arm, then forearm stripes
         sh, el, w = (np.array(a[k])[:2] for k in ("shoulder", "elbow", "wrist"))
         d = (el - sh) / np.linalg.norm(el - sh)
-        c.text("31", sh + (el - sh) * 0.80, 0.062, WHITE, np.degrees(np.arctan2(d[1], d[0])) + 90, 0, 0.6, 0.6, BLACK)
+        c.text("29", sh + (el - sh) * 0.80, 0.062, WHITE, np.degrees(np.arctan2(d[1], d[0])) + 90, 0, 0.6, 0.6, BLACK)
         d = (w - el) / np.linalg.norm(w - el)
         q = np.array([-d[1], d[0]]) * 0.14
         for u, h, col in ((0.075, 0.034, BLACK), (0.109, 0.022, GOLD), (0.131, 0.030, WHITE)):
@@ -866,11 +922,6 @@ def skater():
     g.scan("leather_white", 0.16, 0.6)
 
     # ---- Head: he leans forward, so it sits low between the shoulders
-    at = np.array([0, 1.592, 0.022], np.float32)
-    head = lambda p: face(p - at)
-    f = face_sheet(beard=True)
-    f.Y, f.y0, f.y1 = f.Y + at[1], f.y0 + at[1], f.y1 + at[1]
-
     def helmet(p):
         x, y, z = p[..., 0], p[..., 1], p[..., 2]
         d = join(ball(p, (0, 1.645, -0.015), (0.106, 0.123, 0.138)), box(p, (0, 1.672, -0.02), (0.086, 0.075, 0.110), 0.06), 0.03)
@@ -933,7 +984,7 @@ def skater():
         surface("skaterSteel", steel, *feet, 0.003, plain("Steel", (205, 208, 212), 0.22, metal=1.0), None, 6000),
         surface("skaterGloves", gloves, (-0.36, 0.77, 0.10), (0.38, 1.14, 0.36), 0.0035, material("skaterGloves", g), g, 26000),
         surface("skaterHelmet", helmet, (-0.13, 1.49, -0.18), (0.13, 1.80, 0.15), 0.003, material("skaterHelmet", h, coat=0.7), h, 26000),
-        surface("skaterHead", head, (-0.1, 1.42, -0.14), (0.1, 1.74, 0.14), 0.003, material("skaterHead", f), f, 16000, 0.03),
+        *person("teammate", (0, 1.614, 0.030), (38, 26, 19), 1.0, 2),
         surface("skaterStrap", strap, (-0.12, 1.45, -0.03), (0.12, 1.60, 0.10), 0.003, plain("Strap", BLACK, 0.7), None, 5000),
         surface("skaterVisor", visor, (-0.13, 1.55, 0.0), (0.13, 1.68, 0.16), 0.003, glass, None, 6000),
         surface("skaterStick", shaft, (-0.75, -0.01, 0.24), (0.30, 1.12, 0.56), 0.004, material("skaterStick", t, coat=0.2), t, 16000)])

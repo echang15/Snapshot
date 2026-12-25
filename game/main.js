@@ -4,7 +4,7 @@ import { buildRink, bounce } from './rink.js';
 import { Broadcast } from './post.js';
 import { Effects } from './effects.js';
 import { Goalie, loadSkater } from './goalie.js';
-import { play, unlock } from './audio.js';
+import { play, setVolume, unlock } from './audio.js';
 import { Players } from './players.js';
 
 const $ = (id) => document.getElementById(id);
@@ -12,7 +12,7 @@ const venue = await fetch('/api/venue').then((r) => r.json());
 const SPOT_KEYS = Object.keys(SPOTS), ROUND = 60;
 const ATTEMPTS = 5, GET_SET = 6; // shootout and rush: tries per round, seconds to line up the next puck
 const store = (k, v) => { try { return v === undefined ? JSON.parse(localStorage.getItem('snapshot.' + k)) : localStorage.setItem('snapshot.' + k, JSON.stringify(v)); } catch { return null; } };
-const settings = { spot: 'front', ...store('settings') };
+const settings = { spot: 'front', muted: false, volume: 1, ...store('settings') };
 const goalies = store('goalies') || {}; // each player's difficulty, by player id
 if (!SPOTS[settings.spot]) settings.spot = 'front';
 
@@ -268,7 +268,12 @@ const leaveRound = () => { if (round) setMode('free'); };
 const changeSpot = (by) => { if (!midRound()) { settings.spot = cycle(SPOT_KEYS, settings.spot, by); leaveRound(); reposition(); } };
 const exportCsv = () => { const a = document.createElement('a'); a.href = '/api/shots.csv'; a.download = ''; a.click(); };
 const midRound = () => round && round.state !== 'over'; // no changing the goalie halfway through a scored round
+const applySound = () => { setVolume(settings.muted ? 0 : settings.volume); $('sound').textContent = settings.muted ? 'Sound off' : settings.volume < 1 ? `Sound ${Math.round(settings.volume * 100)}%` : 'Sound on'; };
+const changeSound = (to) => { Object.assign(settings, to); store('settings', settings); applySound(); notice($('sound').textContent); };
+const changeVolume = (by) => { changeSound({ muted: false, volume: Math.min(1, Math.max(0.2, Math.round((settings.volume + by) * 5) / 5)) }); play('beep'); };
+applySound();
 const actions = {
+  mute: () => changeSound({ muted: !settings.muted }), louder: () => changeVolume(0.2), quieter: () => changeVolume(-0.2),
   players: () => { if (!midRound()) players.open(); },
   next: () => { if (!midRound()) players.next(); },
   free: () => setMode('free'), timed: () => setMode('timed'), shootout: () => setMode('shootout'), rush: () => setMode('rush'),
@@ -279,7 +284,7 @@ const actions = {
   export: exportCsv,
   reset: () => { shots = shots.filter((q) => q.player !== players.current?.id); drawStats(); showResult('Ready', '', null); },
 };
-const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next' };
+const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next', m: 'mute', '-': 'quieter', '=': 'louder', '+': 'louder' };
 addEventListener('keydown', (e) => { unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (!$('difficulty').hidden) { if (e.key === 'Escape' || e.key.toLowerCase() === 'g') closeDifficulty(); return; }
   if (players.isOpen) { if (e.key === 'Escape' || (e.key.toLowerCase() === 'p' && e.target.tagName !== 'INPUT')) players.close(); return; }

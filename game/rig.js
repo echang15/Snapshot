@@ -16,7 +16,7 @@ export function skeleton(pose) {
   };
   const leg = (top, toe, s) => ({
     top: [top[0], top[1], 0.05], toe: [toe[0], toe[1], 0.05 + 0.05 * (1 - b)],
-    hip: [s * 0.115, pose.hip[1] - 0.02, -0.13], knee: [top[0] - s * 0.01, top[1] - 0.07 * (1 - b), -0.05],
+    hip: [s * 0.145, pose.hip[1] - 0.02, -0.155], knee: [top[0] - s * 0.01, top[1] - 0.21 * (1 - b), -0.05 - 0.03 * (1 - b)],
   });
   return { neck, hip, head: [0, pose.head[1], 0.05], blocker: arm('blocker', -1), glove: arm('glove', 1),
     left: leg(pose.lPadTop, pose.lPadToe, -1), right: leg(pose.rPadTop, pose.rPadToe, 1) };

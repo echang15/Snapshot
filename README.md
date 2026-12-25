@@ -17,7 +17,7 @@ The arena needs a computer with a real graphics card. On a slow one the picture 
     python -m snapshot synthetic    # simulated camera footage through the real tracker
 
 Move the mouse to the top edge for the menu. Keys: `P` players, `N` next player, `1` free shoot, `2` 60 seconds,
-`3` shootout, `4` rush, `S`/`A` next/previous shooting spot, `Space` start a rush early, `G` difficulty, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
+`3` shootout, `4` rush, `S`/`A` next/previous shooting spot, `Space` start a rush early, `G` difficulty, `M` mute, `-`/`+` volume, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
 
 ## Shooting spots and modes
 
@@ -148,6 +148,7 @@ Recalibrate whenever a camera, the projector or the tarp moves.
 | `game/assets/knights.png` | The team logo, used on the sweaters, gear, boards, puck and score panels |
 | `game/effects.js` | Puck, its motion blur, and ice spray |
 | `tools/build_goalie.py` | Builds the goalie and the teammate. Edit its colours to match your team |
+| `tools/prepare_head.py`, `tools/head/` | The two realistic faces, made from public-domain MakeHuman models. They depict nobody in particular |
 | `tools/check_outline.cjs` | Checks that the visible goalie matches the scoring |
 | `game/players.js`, `snapshot/players.py` | Players screen; saved shots and records |
 | `snapshot/geometry.py` | Lens correction and camera position |
