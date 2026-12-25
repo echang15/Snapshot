@@ -94,6 +94,7 @@ class Sheet:
         self.shape = round((y1 - y0) * self.k), round((x1 - x0) * self.k)
         self.color = np.ones((*self.shape, 3), np.float32) * color
         self.height, self.rough = np.zeros(self.shape, np.float32), np.full(self.shape, rough, np.float32)
+        self.detail = np.zeros((*self.shape, 2), np.float32)  # surface tilt from scanned materials
         self.X, self.Y = np.meshgrid(np.linspace(x0, x1, self.shape[1]), np.linspace(y1, y0, self.shape[0]))
 
     def pts(self, pts):
@@ -135,6 +136,18 @@ class Sheet:
         self.height += grain * noise(self.shape, 0.003 * self.k, 2) + creases * noise(self.shape, 0.05 * self.k, 3)
         self.rough += 0.07 * noise(self.shape, 0.03 * self.k)
 
+    def scan(self, name, tile, strength, where=1.0):
+        """Adds the surface of a real scanned material (tools/scans), repeating every `tile` metres."""
+        img = cv2.imread(str(ROOT / "tools" / "scans" / f"{name}.jpg"))
+        n = max(8, round(tile * self.k))
+        img = cv2.resize(img, (n, n), interpolation=cv2.INTER_AREA).astype(np.float32) / 127.5 - 1
+        reps = [int(np.ceil(v / n)) for v in self.shape]
+        img = np.tile(img, (*reps, 1))[:self.shape[0], :self.shape[1]]
+        tilt = img[..., [2, 1]] / np.maximum(img[..., :1], 0.2)  # OpenCV order is z, y, x
+        tilt -= tilt.mean((0, 1))
+        self.detail += tilt * strength * (where[..., None] if isinstance(where, np.ndarray) else where)
+        self.rough += np.clip(np.hypot(*np.moveaxis(tilt, -1, 0)) * 0.15 * strength, 0, 0.12)
+
     def wear(self, marks=60, dirt=0.10):
         """Black puck marks, scuffs and grey grime in the low spots."""
         g = np.clip(noise(self.shape, 0.09 * self.k, 4) * 0.5 + 0.25, 0, 1) * dirt
@@ -154,7 +167,7 @@ class Sheet:
         """Blender images: colour, normal and roughness."""
         h = cv2.GaussianBlur(self.height, (0, 0), 0.7) * 0.001 * self.k  # mm -> pixels
         gy, gx = np.gradient(h)
-        n = np.stack([-gx, gy, np.ones_like(h)], -1)
+        n = np.stack([-gx + self.detail[..., 0], gy + self.detail[..., 1], np.ones_like(h)], -1)
         n /= np.linalg.norm(n, axis=-1, keepdims=True)
         cavity = np.clip(1 + 0.10 * (self.height - cv2.GaussianBlur(self.height, (0, 0), 0.006 * self.k)), 0.55, 1.12)
         rough = np.clip(self.rough, 0.05, 1)
@@ -298,7 +311,8 @@ def pad(side):
     for y0 in (0.115, 0.175, 0.235, -0.265):  # shade the breaks between the rolls
         g = np.exp(-((c.Y - y0 - 0.12 * np.abs(c.X)) / 0.006) ** 2)
         c.color *= (1 - 0.22 * g)[..., None]
-    c.leather(0.05, 0.9)
+    c.leather(0.02, 0.9)
+    c.scan("leather_white", 0.30, 0.8)
     c.wear(55, 0.06)
     name = "padLeft" if s < 0 else "padRight"
     face = surface(name + "Face", field, (-0.18, -0.45, -0.19), (0.18, 0.45, 0.10), 0.0035, material(name, c, coat=0.12), c, 32000, 0.06)
@@ -367,7 +381,8 @@ def glove():
         c.seam(back(np.stack([0.131 * k * np.cos(t), 0.140 * k * np.sin(t) + 0.018], 1).tolist()))
     palm = np.exp(-(((qx - 0.01) / 0.07) ** 2 + ((qy - 0.02) / 0.075) ** 2))  # worn, lighter pocket
     c.color = c.color + 26 * palm[..., None]
-    c.leather(0.05, 1.0)
+    c.leather(0.02, 1.0)
+    c.scan("fabric_leather_01", 0.16, 0.9)
     c.wear(14, 0.06)
     lo, hi = (-0.20, -0.22, -0.15), (0.20, 0.20, 0.07)
     return combine("glove", [surface("gloveShell", shell, lo, hi, 0.003, material("gloveShell", c, coat=0.08), c, 32000, 0.09),
@@ -396,7 +411,8 @@ def blocker():
     c.fill([(-0.2, -0.108), (0.2, -0.108), (0.2, -0.3), (-0.2, -0.3)], NAVY, 0.5, 0.42)
     for l in ([(-0.2, 0.135), (0.2, 0.06)], [(-0.2, 0.109), (0.2, 0.034)], [(-0.2, -0.106), (0.2, -0.106)], [(-0.088, -0.2), (-0.088, 0.2)], [(0.088, -0.2), (0.088, 0.2)]):
         c.seam(l)
-    c.leather(0.05, 0.8)
+    c.leather(0.02, 0.8)
+    c.scan("leather_white", 0.30, 0.8)
     c.wear(22, 0.06)
     return combine("blocker", [surface("blockerBoard", board, (-0.12, -0.21, -0.03), (0.12, 0.21, 0.07), 0.003, material("blockerBoard", c, coat=0.12), c, 22000),
                                surface("blockerHand", hand, (-0.09, -0.09, -0.14), (0.10, 0.25, 0.04), 0.004, material("blockerHand", color=(24, 27, 36), rough=0.6), None, 9000)])
@@ -609,8 +625,7 @@ def jersey():
     c.seam(shield(1.0) + shield(1.0)[:1])
     for s in (-1, 1):
         c.line([(s * -0.046, cy + 0.060), (s * 0.028, cy - 0.052), (s * 0.050, cy - 0.050)], 0.013, 0.8, NAVY)
-    knit = np.sin(c.X * 2 * np.pi / 0.0045) * np.sin(c.Y * 2 * np.pi / 0.0045)
-    c.height += 0.10 * knit
+    c.scan("waffle_pique_cotton", 0.14, 0.8)
     c.color *= (1 + 0.035 * noise(c.shape, 0.06 * c.k, 3))[..., None]
 
     p = coords(cloth)

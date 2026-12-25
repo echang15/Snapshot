@@ -10,6 +10,7 @@ real cameras yet; expect to tune settings with clips from your space.
 ## Try it now (no hardware)
 
 Needs [Python 3.10+](https://www.python.org/downloads/) and Chrome or Edge.
+The detailed goalie needs a computer with a real graphics card for smooth motion.
 
     pip install -r requirements.txt
     python -m snapshot              # mouse: hold to charge, aim, release
