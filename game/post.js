@@ -6,13 +6,14 @@
 import * as THREE from 'three';
 
 export const ARENA = 1, FANS = 2, STANDINS = 3; // layer numbers. The detailed front rows (FANS) are swapped for simple ones in the ice's reflection.
+export const HOUSE = { value: 1 }; // how bright the arena behind the play is, for turning the lights down
 const LEVELS = 5;
 
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const pass = (uniforms, fragmentShader) => new THREE.ShaderMaterial({ uniforms: Object.fromEntries(Object.entries(uniforms).map(([k, value]) => [k, { value }])), vertexShader: VERT, fragmentShader: 'varying vec2 vUv;\n' + fragmentShader, depthTest: false, depthWrite: false, toneMapped: false });
 
 // Lays down the background, evening out the grain the lens blur leaves.
-const COPY = 'uniform sampler2D map; uniform vec2 px; void main() { vec3 c = vec3(0); for (int x = -1; x <= 2; x++) for (int y = -1; y <= 2; y++) c += texture2D(map, vUv + (vec2(x, y) - 0.5) * px).rgb; gl_FragColor = vec4(c / 16.0, 1.0); }';
+const COPY = 'uniform sampler2D map; uniform vec2 px; uniform float house; void main() { vec3 c = vec3(0); for (int x = -1; x <= 2; x++) for (int y = -1; y <= 2; y++) c += texture2D(map, vUv + (vec2(x, y) - 0.5) * px).rgb; gl_FragColor = vec4(c / 16.0 * house, 1.0); }';
 
 // Blur that grows with distance behind the net, as it does through a long lens.
 const LENS = /* glsl */`
@@ -103,7 +104,7 @@ export class Broadcast {
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); this.quad.frustumCulled = false;
     this.flat = new THREE.Scene(); this.flat.add(this.quad); this.flatCamera = new THREE.Camera();
     const px = () => new THREE.Vector2(), m = () => new THREE.Matrix4();
-    this.copy = pass({ map: this.soft.texture, px: px() }, COPY);
+    this.copy = pass({ map: this.soft.texture, px: px() }, COPY); this.copy.uniforms.house = HOUSE;
     this.lens = pass({ map: this.arena.texture, depth: this.arena.depthTexture, unproject: m(), px: px(), focus: 5, radius: 14 }, LENS);
     this.shade = pass({ depth: this.play.depthTexture, project: m(), unproject: m(), px: px() }, SHADE);
     this.smooth = pass({ map: this.occlusion.texture, depth: this.play.depthTexture, unproject: m(), px: px() }, SMOOTH);

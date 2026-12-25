@@ -50,6 +50,8 @@
   <div id="center" hidden></div>
   <div id="replay" aria-hidden="true"><b>Replay</b> <span>Space to skip</span></div>
   <div id="wipe" hidden aria-hidden="true"></div>
+  <div id="frame" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <div id="intro" hidden aria-live="off"></div>
   <div id="power" hidden><i></i></div>
   <div id="link"></div>
   <div id="notice" hidden aria-live="polite"></div>
@@ -66,6 +68,12 @@
     <form id="add"><input id="name" maxlength="20" placeholder="New player's name" aria-label="New player's name" autocomplete="off"><button>Add player</button> <span id="error" role="alert"></span></form>
     <p id="kind"></p>
   </section>
+  <section id="session" hidden aria-label="Who's shooting?">
+    <header><h1>Who's shooting?</h1><button class="close">Play as a guest</button></header>
+    <div id="cards"></div>
+    <form id="newlocal"><label for="localname">Not on the roster?</label> <input id="localname" maxlength="20" placeholder="New player's name" autocomplete="off"><button>Create player</button> <span id="localerror" role="alert"></span></form>
+  </section>
+  <section id="question" hidden role="alertdialog" aria-label="Question"></section>
   <section id="difficulty" hidden aria-label="Difficulty">
     <header><h1>Difficulty for <span id="dwho"></span></h1><button id="dclose">Done (Esc)</button></header>
     <div id="presets"></div>
@@ -77,6 +85,23 @@
     <div class="row"><button id="standard">Standard</button><button id="projector">Projector</button></div>
     <div id="looks"></div>
     <p>Set this at the tarp with the lights as you'll have them. You should see the net's cords and the folds in his black shoulders.</p>
+  </section>
+  <section id="align" hidden aria-label="Line up the picture">
+    <header><h1>Line up the picture</h1><button class="close gold">Done (Esc)</button></header>
+    <p id="alsay" aria-live="polite"></p>
+    <div class="row" id="alcorner"></div>
+    <div class="row" id="almove"><button data-by="-1,0" aria-label="Left">&#9664;</button><button data-by="0,-1" aria-label="Up">&#9650;</button><button data-by="0,1" aria-label="Down">&#9660;</button><button data-by="1,0" aria-label="Right">&#9654;</button><button id="alstep"></button><button id="alreset">Start over</button></div>
+    <h2>With the tarp camera, IR filter off</h2>
+    <div class="row"><button id="alfind">Only the projector moved: find it for me</button><button id="alcam">The camera moved too: set it from this picture</button></div>
+    <p>For the second one, line the picture up by hand first.</p>
+  </section>
+  <section id="avatar" hidden aria-label="Avatar">
+    <header><h1 id="awho"></h1><button class="close">Done (Esc)</button></header>
+    <h2>Number</h2><div class="row"><button data-by="-10">&minus;10</button><button data-by="-1">&minus;1</button><output id="anumber"></output><button data-by="1">+1</button><button data-by="10">+10</button></div>
+    <h2>Face</h2><div class="row" id="aface"></div>
+    <h2>Skin tone</h2><div class="row" id="askin"></div>
+    <h2>Visor</h2><div class="row" id="avisor"></div>
+    <p>This is who skates out for you when a two-player match starts. There, the first shooter wears green and the second black.</p>
   </section>
   <section id="report" hidden aria-label="My shots">
     <header><h1>Shots by <span id="rwho"></span></h1><div class="row" id="ranges"></div><button class="close">Close (Esc)</button></header>
@@ -111,6 +136,8 @@
     <button data-act="full"><b>F</b> Full screen</button>
   </nav>
 </main>
+<img id="whole" hidden src="data:," alt="Calibration markers">
+<p id="finding" hidden aria-live="polite"></p>
 <script type="module" src="main.js"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@ import numpy as np
 
 from .capture import open_camera, to_gray
 from .config import FT, image_corners_m, load_calibration, save_calibration
-from .geometry import fit_plane
+from .geometry import PlaneMap, fit_plane
 
 DICT = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
 PATTERN = (1280, 720)
@@ -22,21 +22,54 @@ def pattern_image():
 
 def solve_pattern(gray, cfg, lens=None):
     """Tarp calibration entry and its error in metres. None if too few markers are visible."""
-    corners, ids, _ = cv2.aruco.ArucoDetector(DICT).detectMarkers(gray)
-    if ids is None:
+    seen = _seen(gray)
+    if not seen:
         return None
     (left, top), (right, _), (_, bottom), _ = image_corners_m(cfg)
+    return fit_plane(seen[0], [left, top] + seen[1] / PATTERN * [right - left, bottom - top], lens, ransac=0.02)
+
+
+def _seen(gray):
+    """Marker corners the camera can see: (camera pixels, pattern pixels), or None if there are too few."""
+    corners, ids, _ = cv2.aruco.ArucoDetector(DICT).detectMarkers(gray)
     src, dst = [], []
-    for quad, i in zip(corners, ids.ravel()):
-        if i >= len(SPOTS):
-            continue
-        x, y = SPOTS[i]
-        for (u, v), (px, py) in zip(quad.reshape(4, 2), [(x, y), (x + MARKER, y), (x + MARKER, y + MARKER), (x, y + MARKER)]):
-            src.append((u, v))
-            dst.append((left + (right - left) * px / PATTERN[0], top + (bottom - top) * py / PATTERN[1]))
-    if len(src) < 16:
+    for quad, i in zip(corners, [] if ids is None else ids.ravel()):
+        if i < len(SPOTS):
+            x, y = SPOTS[i]
+            src += quad.reshape(4, 2).tolist()
+            dst += [(x, y), (x + MARKER, y), (x + MARKER, y + MARKER), (x, y + MARKER)]
+    return (np.array(src), np.array(dst, np.float64)) if len(src) >= 16 else None
+
+
+CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"]
+
+
+def solve_screen(gray, cfg, plane):
+    """Where the picture's corners must go on the projector's screen (as shares of it) to land where they belong on the
+    tarp, when the pattern fills that screen. Uses the tarp camera's calibration. None if the pattern isn't clearly seen."""
+    seen = _seen(gray)
+    if not seen:
         return None
-    return fit_plane(src, dst, lens, ransac=0.02)
+    metres, shares = PlaneMap(plane)(seen[0]), seen[1] / PATTERN
+    H, _ = cv2.findHomography(shares, metres, cv2.RANSAC, 0.02)
+    if H is None or np.linalg.norm(cv2.perspectiveTransform(shares[:, None], H)[:, 0] - metres, axis=1).mean() > 0.01:
+        return None  # still moving, or something is in the way
+    return cv2.perspectiveTransform(np.float64(image_corners_m(cfg))[:, None], np.linalg.inv(H))[:, 0]
+
+
+def out_of_reach(quad):
+    """Names of the corners that lie outside the projector's light."""
+    return [name for name, p in zip(CORNERS, quad) if min(p) < -0.002 or max(p) > 1.002]
+
+
+def save_screen(cfg, quad, size):
+    save_calibration(screen=None if quad is None else {"quad": np.clip(np.float64(quad), 0, 1).round(5).tolist(), "size": size, "for": _basis(cfg, "tarp")})
+
+
+def screen(cfg):
+    """How the picture is fitted to the tarp, or None to show it plain. Forgotten when the picture's size changes."""
+    s = load_calibration().get("screen")
+    return {k: s[k] for k in ("quad", "size")} if s and s["for"] == _basis(cfg, "tarp") else None
 
 
 # ---- Lens. Shown on a laptop or tablet screen; it only has to be flat, its size doesn't matter.
@@ -94,7 +127,7 @@ def stale(cfg, name, cal):
 def click_targets(cfg, name):
     """What to mark by hand, in order: positions in metres, and labels."""
     if name == "tarp":
-        return image_corners_m(cfg), [f"{c} corner of the picture" for c in ("top-left", "top-right", "bottom-right", "bottom-left")]
+        return image_corners_m(cfg), [f"{c} corner of the picture" for c in CORNERS]
     marks = cfg["side_marks_ft"]
     return [[d * FT, h * FT] for d, h in marks], [f"{d:g} ft from the tarp, {h:g} ft up" if h else f"{d:g} ft from the tarp, on the floor" for d, h in marks]
 

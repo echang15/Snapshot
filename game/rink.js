@@ -1,7 +1,7 @@
 // The arena: puts together the ice, boards, stands, net and lights.
 import * as THREE from 'three';
 import { NET } from './sim.js';
-import { ARENA } from './post.js';
+import { ARENA, HOUSE } from './post.js';
 import { HALF, BACK, CORNER, ADS, paint, wall, along, tiled, LETTERS, boardTexture, glassTexture } from './boards.js';
 import { buildIce } from './ice.js';
 import { buildCrowd } from './crowd.js';
@@ -141,7 +141,7 @@ export function buildRink(scene, renderer) {
 
   // Lights: one hard key above and in front, cool light from behind on both sides to draw a bright edge
   // round the players, and a little fill. The ice and stands do the rest through the environment.
-  const sun = (color, power, from, to = [0, 0.4, 0.6]) => { const l = new THREE.DirectionalLight(color, power); l.position.set(...from); l.target.position.set(...to); l.layers.enable(ARENA); rink.add(l, l.target); return l; };
+  const lights = [], sun = (color, power, from, to = [0, 0.4, 0.6]) => { const l = new THREE.DirectionalLight(color, power); l.position.set(...from); l.target.position.set(...to); l.layers.enable(ARENA); rink.add(l, l.target); lights.push({ l, power, z: from[2], to: to[2] }); return l; };
   const key = sun(0xfff4e4, 3.6, [-3.2, 7.5, 7.5]);
   key.castShadow = true; key.shadow.mapSize.set(4096, 4096); key.shadow.radius = 4; key.shadow.normalBias = 0.015; key.shadow.bias = -0.0002;
   Object.assign(key.shadow.camera, { left: -3.5, right: 3.5, top: 4.5, bottom: -4.5, near: 1, far: 18 });
@@ -151,6 +151,11 @@ export function buildRink(scene, renderer) {
     group: rink, net,
     /** A goal: v is the strength of the flashing light. */
     setLamp(v) { bulb.color.setRGB(0.05 + v * 9, 0.004 + v * 0.10, 0.005 + v * 0.08); for (const l of beacons) l.intensity = v * 26; stands.uniforms.beacon.value.setRGB(v * 0.35, v * 0.02, v * 0.02); },
+    /** Turns the arena down for a show at `z`. Each is a share of its normal strength: key, rim, fill, air (light from all round) and arena. null: lights up. */
+    setHouse(h, z = 0) {
+      const on = h || { key: 1, rim: 1, fill: 1, air: 1, arena: 1 }; HOUSE.value = on.arena; scene.environmentIntensity = 0.62 * on.air;
+      [on.key, on.rim, on.rim, on.fill].forEach((v, i) => { const { l, power, z: from, to } = lights[i]; l.intensity = power * v; l.position.z = from + z; l.target.position.z = to + z; });
+    },
     hitNet(p) { net.ripple.hit.value.copy(p); net.ripple.since.value = 0; },
     cheer() { this.cheering = 4.2; },
     /** A near miss: some of them jump up. */

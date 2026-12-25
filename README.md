@@ -23,8 +23,8 @@ Press `Esc` for the menu, or move the mouse to the top edge for the things you c
 |---|---|
 | Play | `1` free shoot, `2` 60 seconds, `3` shootout, `4` rush, `7` match |
 | Practice | `5` targets, `6` quick release, `8` weekly plan, `H` my shots |
-| Player | `N` next player, `P` players and records, `S`/`A` next/previous shooting spot, `G` difficulty |
-| Settings | `M` mute, `-`/`+` volume, `B` picture, `F` full screen, `C` cameras and setup, `E` export every shot as CSV, `R` clear this session's stats |
+| Player | `W` who's shooting, `N` next player, `P` players and records, `V` avatar, `S`/`A` next/previous shooting spot, `G` difficulty |
+| Settings | `L` line up the picture, `M` mute, `-`/`+` volume, `B` picture, `F` full screen, `C` cameras and setup, `E` export every shot as CSV, `R` clear this session's stats |
 
 `Space` gets on with it: starts a rush early, skips a replay or plays again.
 
@@ -64,6 +64,10 @@ Press `7`, pick a game, and tap the players in shooting order. Everyone faces th
 - **Shootout:** five attempts each, taking turns, then sudden death.
 - **H-O-R-S-E:** the first shooter calls a corner (`Space` or the clicker changes it) and has to hit its ring. If they do, everyone else must hit it
   too or take a letter; if they miss, the call passes on. A save still counts as a hit. Five letters and you're out.
+
+When two people play, the match opens with an introduction: the lights go down, each player skates out with their career numbers (the better one
+in gold), and they face off over their record against each other. `Space`, the clicker or a click skips it, and a rematch only shows the face-off.
+Press `V` to choose your number, face, skin tone and visor. Records between two players count from this version on, and mouse matches are kept apart from real ones.
 
 ## Practice plan
 
@@ -111,6 +115,10 @@ Press `B` to set brightness, contrast, colour and shadow detail at the tarp, wit
 **Projector** is a brighter starting point, not measured on a real projector.
 
 ## Players and records
+
+When you start Snapshot it asks who's shooting: pick someone from the team's roster, or create a player of your own. `W` brings that screen back.
+Roster players use their picture and number in the game and the match intro. To load or refresh the roster, put pictures named like `jane-doe.png` in a folder and run
+`python -m snapshot roster <folder>`. It takes everyone active on deknightshockey.com, plus anyone you have a picture of, and keeps them in `data/roster/`, which isn't committed.
 
 Press `P` to add players and see everyone's records, and `N` to hand over between turns. Each player has:
 
@@ -173,7 +181,18 @@ The same steps by hand:
 7. `display_lag_ms` is the delay from the computer to the tarp, used only in shootout and rush to work out what you were looking
    at when you shot. 60 is a guess. To measure it, film the laptop screen and the tarp together in slow motion.
 
-Recalibrate whenever a camera, the projector or the tarp moves.
+Recalibrate whenever a camera or the tarp moves. If only the projector moved, line the picture up instead:
+
+### Each time you set up the projector
+
+Once, after calibrating, put tape on the tarp at the picture's four corners and leave it there. From then on:
+
+1. Place the projector so its light covers all four marks with a little to spare. Any slant is fine.
+2. In the game, press `F` for full screen, then `L`. Move each corner of the gold frame onto its tape mark with the arrow keys, the mouse or the clicker.
+   The picture bends to fit, so it is always the same size in the same place, and the camera's calibration still holds.
+
+If the tarp camera hasn't moved and its IR filter is off, **find it for me** does step 2 by itself. If the camera was moved too, line the picture up by hand, then
+press **set it from this picture** (also with the filter off). The fit is kept in `calibration.json` and only used on a screen of the size it was made on.
 
 ## Tuning with real clips
 

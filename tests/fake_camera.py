@@ -19,6 +19,14 @@ class FakeCameras:
         w, h = calibrate.PATTERN
         M = cv2.getPerspectiveTransform(np.float32([[0, 0], [w, 0], [w, h], [0, h]]), self.corners.astype(np.float32))
         self.pattern = cv2.warpPerspective(calibrate.pattern_image(), M, (1280, 720), borderValue=90)
+        self.projected = self.pattern
+
+    def project(self, corners):
+        """Moves the projector: its whole screen, showing the pattern, now reaches these four places on the tarp (metres)."""
+        w, h = calibrate.PATTERN
+        at = self.world.cams["tarp"].project([(x, y, 0) for x, y in corners])[0].astype(np.float32)
+        M = cv2.getPerspectiveTransform(np.float32([[0, 0], [w, 0], [w, h], [0, h]]), at)
+        self.projected = cv2.warpPerspective(calibrate.pattern_image(), M, (1280, 720), borderValue=90)
 
     def open(self, spec):
         if self.broken:
@@ -53,6 +61,8 @@ class _Capture:
         self.n += 1
         if c.scene == "pattern":
             return True, c.pattern
+        if c.scene == "projected":
+            return True, c.projected
         if c.scene == "lens":
             c.boards = c.boards or c.lens_views()
             return True, c.boards[self.n // 3 % len(c.boards)]

@@ -1,4 +1,5 @@
 // Who is shooting, their saved records, and the players screen.
+import { maybeSame } from './profile.js';
 import { levelFor, SPOTS, RUSHES } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
@@ -14,17 +15,38 @@ async function api(method, path, body) {
 
 export class Players {
   /** onChange runs when a different player steps up. spot() gives the current spot, goalieOf(player) that player's difficulty. */
-  constructor({ onChange, onNotice, spot, goalieOf, onDifficulty, onRemove }) {
-    Object.assign(this, { onChange, onNotice, spot, goalieOf, onDifficulty, onRemove, list: [], current: null, source: 'mouse', arming: null });
+  constructor({ onChange, onNotice, spot, goalieOf, onDifficulty, onAvatar, onRemove }) {
+    Object.assign(this, { onChange, onNotice, spot, goalieOf, onDifficulty, onAvatar, onRemove, list: [], team: [], current: null, source: 'mouse', arming: null });
     $('add').addEventListener('submit', (e) => { e.preventDefault(); this.add($('name').value); });
     $('close').addEventListener('click', () => this.close());
+  }
+
+  /** Adds what the roster knows about a player: their picture and number. */
+  know(p) { const m = p.roster && this.team.find((q) => q.slug === p.roster); return m ? { ...p, picture: m.picture, number: m.number } : p; }
+  /** Those on the roster who haven't played on this computer yet. */
+  get waiting() { return this.team.filter((m) => !this.list.some((p) => p.roster === m.slug)); }
+
+  /** Brings someone from the roster into the game. Resolves to the player, or null if it was called off. */
+  async join(member) {
+    const same = maybeSame(member, this.list); let sameAs;
+    if (same) { const yes = await this.ask(`Is ${member.name} the ${same.name} who already plays on this computer?`, `Yes, keep ${same.name}'s records`, 'No, someone else'); if (yes === null) return null; if (yes) sameAs = same.id; }
+    try { const p = await api('POST', '', { roster: member.slug, sameAs }); await this.load(this.source); return this.list.find((q) => q.id === p.id); } catch (e) { this.onNotice(e.message, true); return null; }
+  }
+
+  /** A question with two answers. Resolves to true, false, or null when it is closed. */
+  ask(text, yes, no) {
+    return new Promise((done) => {
+      const box = $('question'), end = (v) => { box.hidden = true; this.unask = null; done(v); }; this.unask = () => end(null);
+      const button = (label, v, cls) => { const b = el('button', label, cls); b.addEventListener('click', () => end(v)); return b; }, row = el('div', undefined, 'row'); row.append(button(yes, true, 'gold'), button(no, false), button('Cancel', null));
+      box.replaceChildren(el('p', text), row); box.hidden = false; row.firstChild.focus({ focusVisible: true });
+    });
   }
 
   get isOpen() { return !$('players').hidden; }
 
   async load(source) {
     this.source = source;
-    try { this.list = await api('GET', `?source=${source}`); } catch (e) { return this.onNotice(e.message, true); }
+    try { const [team, list] = await Promise.all([fetch('/api/roster').then((r) => (r.ok ? r.json() : [])), api('GET', `?source=${source}`)]); this.team = team; this.list = list.map((p) => this.know(p)); } catch (e) { return this.onNotice(e.message, true); }
     const saved = this.current?.id ?? +localStorage.getItem('snapshot.player');
     this.select(this.list.find((p) => p.id === saved) || null);
     if (this.isOpen) this.draw();
@@ -34,7 +56,7 @@ export class Players {
     const changed = player?.id !== this.current?.id;
     this.current = player;
     localStorage.setItem('snapshot.player', player?.id ?? '');
-    $('player').textContent = player ? player.name : 'Guest';
+    $('player').textContent = player ? player.name : 'Guest'; $('left').classList.toggle('pictured', !!player?.picture); $('left').style.setProperty('--who', player?.picture ? `url(${player.picture})` : '');
     this.showBests();
     if (changed) this.onChange(player);
   }
@@ -60,7 +82,7 @@ export class Players {
   async save(player, kind, data) {
     if (!player) return null;
     try {
-      const after = await api('POST', `/${player.id}/${kind}`, data);
+      const after = this.know(await api('POST', `/${player.id}/${kind}`, data));
       if (data.source !== this.source) return null; // e.g. a mouse click while the cameras are on
       const i = this.list.findIndex((p) => p.id === after.id), before = this.list[i];
       if (i < 0) return null;
@@ -77,12 +99,17 @@ export class Players {
   /** The current player's finished rounds of one kind, oldest first. */
   rounds(mode) { return api('GET', `/${this.current.id}/rounds?source=${this.source}&mode=${mode}`); }
 
+  /** Player a's past matches against b, oldest first. */
+  versus(a, b) { return api('GET', `/${a.id}/versus/${b.id}?source=${this.source}`); }
+
+  async setLook(player, look) { player.look = look; try { await api('PATCH', `/${player.id}`, { look }); } catch (e) { this.onNotice(`Not saved: ${e.message}`, true); } }
+
   async add(name) {
     try {
       const p = await api('POST', '', { name });
       $('name').value = ''; $('error').textContent = '';
       await this.load(this.source);
-      this.select(this.list.find((q) => q.id === p.id)); this.draw();
+      this.select(this.list.find((q) => q.id === p.id)); this.draw(); return true;
     } catch (e) { $('error').textContent = e.message; }
   }
 
@@ -105,13 +132,13 @@ export class Players {
     const cols = [(p) => p.hardest && Math.round(p.hardest), (p) => this.best(p, 'free'), (p) => this.best(p, 'timed'), (p) => this.best(p, 'target'), (p) => this.best(p, 'quick'), (p) => this.best(p, 'shootout'), (p) => this.best(p, 'rush')];
     const leads = cols.map(top);
     body.replaceChildren(...[...this.list].sort((a, b) => (this.best(b, 'timed') || 0) - (this.best(a, 'timed') || 0)).map((p) => {
-      const tr = el('tr'), pick = el('button', p.name, 'pick'); if (p.id === this.current?.id) tr.className = 'on';
+      const tr = el('tr'), pick = el('button', p.name, 'pick'); if (p.picture) pick.prepend(Object.assign(el('img'), { src: p.picture, alt: '' })); if (p.id === this.current?.id) tr.className = 'on';
       pick.addEventListener('click', () => { this.select(p); this.close(); });
       const who = el('td'); who.append(pick); tr.append(who);
       const how = el('td'), set = el('button', levelFor(this.goalieOf(p)).label); set.title = 'Change difficulty'; set.addEventListener('click', () => { this.select(p); this.close(); this.onDifficulty(); }); how.append(set); tr.append(how);
       cols.forEach((f, i) => { const v = f(p), td = el('td', v ? `${v}${i ? '' : ' mph'}` : '--', v && v === leads[i] ? 'lead' : ''); tr.append(td); });
       const any = p.best.timed[0], all = el('td', any ? any.score : '--'); if (any) all.append(el('small', setupName(any))); tr.append(all, el('td', p.matches ? `${p.won} of ${p.matches}` : '--'));
-      const act = el('td'), rm = el('button', this.arming === p.id ? 'Delete player and history?' : 'Remove', 'remove'); rm.addEventListener('click', () => this.remove(p)); act.append(rm); tr.append(act);
+      const act = el('td'), av = el('button', 'Avatar'), rm = el('button', this.arming === p.id ? 'Delete player and history?' : 'Remove', 'remove'); rm.addEventListener('click', () => this.remove(p)); av.addEventListener('click', () => { this.select(p); this.close(); this.onAvatar(); }); act.append(av, rm); tr.append(act);
       return tr;
     }));
   }

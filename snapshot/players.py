@@ -1,11 +1,13 @@
 """Players, their shots and their records, in data/snapshot.db."""
 import csv
 import io
+import json
 import re
 import sqlite3
 from datetime import datetime, timezone
 from itertools import groupby
 
+from . import roster
 from .config import ROOT
 
 DB = ROOT / "data" / "snapshot.db"
@@ -25,6 +27,8 @@ CREATE INDEX IF NOT EXISTS rounds_by_player ON rounds(player_id, source);
 # Mouse and demo shots are kept apart from real ones, so they can never set a real record.
 SOURCES = {"camera", "mouse", "synthetic", "replay"}
 MODES, RESULTS = {"free", "timed", "shootout", "rush", "target", "quick", "plan", "match"}, {"goal", "save", "post", "miss"}
+GAMES = {"duel", "horse"}  # head-to-head games, see game/match.js
+VISORS = {"clear", "smoke", "gold", "none"}  # avatars, see game/profile.js
 SCORED = ("timed", "shootout", "rush", "target", "quick")  # modes that end with a score; free shoot counts goal streaks
 # A preset, or custom-<size>-<reactions>-<quickness>-<positioning>-<skating speed>. See DIALS in game/sim.js.
 GOALIE = re.compile(r"beginner|kids|youth|junior|college|pro|custom-(\d{2,3})(-([1-9]|10)){3}-(\d{2,3})")
@@ -72,6 +76,17 @@ class Store:
             if "release" not in [c["name"] for c in self.db.execute("PRAGMA table_info(shots)")]:
                 self.db.execute("ALTER TABLE shots ADD COLUMN release REAL")  # seconds from the signal, in quick release
 
+            if "look" not in [c["name"] for c in self.db.execute("PRAGMA table_info(players)")]:
+                self.db.execute("ALTER TABLE players ADD COLUMN look TEXT")  # their avatar, as JSON
+            if "roster" not in [c["name"] for c in self.db.execute("PRAGMA table_info(players)")]:
+                self.db.execute("ALTER TABLE players ADD COLUMN roster TEXT")  # who they are on the team's roster, see roster.py
+                self.db.execute("CREATE UNIQUE INDEX players_by_roster ON players(roster)")
+            if "opponent" not in [c["name"] for c in self.db.execute("PRAGMA table_info(rounds)")]:
+                # For matches between two players: the other one, their goals and which game it was.
+                self.db.execute("ALTER TABLE rounds ADD COLUMN opponent INTEGER REFERENCES players(id) ON DELETE SET NULL")
+                self.db.execute("ALTER TABLE rounds ADD COLUMN against INTEGER")
+                self.db.execute("ALTER TABLE rounds ADD COLUMN game TEXT")
+
     def _name(self, name):
         name = " ".join(name.split()) if isinstance(name, str) else ""
         if not 1 <= len(name) <= 20:
@@ -86,6 +101,25 @@ class Store:
         except sqlite3.IntegrityError:
             raise Invalid(f"There is already a player called {name}") from None
 
+    def join(self, key, same_as=None):
+        """The player for someone on the team's roster, made the first time. same_as: a player already here who is that person,
+        and keeps their records."""
+        who = roster.find(key) if isinstance(key, str) else None
+        if not who:
+            raise Invalid("That player isn't on the roster")
+        known = self.db.execute("SELECT id FROM players WHERE roster = ?", (key,)).fetchone()
+        if known:
+            return known["id"]
+        if same_as is None:
+            same = self.db.execute("SELECT id FROM players WHERE name = ? AND roster IS NULL", (who["name"],)).fetchone()
+            same_as = same["id"] if same else self.add(who["name"])
+        with self.db:
+            changed = self.db.execute("UPDATE players SET roster = ? WHERE id = ? AND roster IS NULL", (key, same_as)).rowcount
+        if not changed:
+            raise Invalid("That player can't be linked to the roster")
+        self.rename(same_as, who["name"])
+        return same_as
+
     def rename(self, player_id, name):
         name = self._name(name)
         try:
@@ -93,6 +127,14 @@ class Store:
                 self.db.execute("UPDATE players SET name = ? WHERE id = ?", (name, player_id))
         except sqlite3.IntegrityError:
             raise Invalid(f"There is already a player called {name}") from None
+
+    def set_look(self, player_id, look):
+        if not isinstance(look, dict):
+            raise Invalid("Bad look")
+        clean = {k: int(number(look, k, 0, top)) for k, top in (("number", 99), ("face", 1), ("skin", 4))}
+        clean["visor"] = choice(look, "visor", VISORS)
+        with self.db:
+            self.db.execute("UPDATE players SET look = ? WHERE id = ?", (json.dumps(clean), player_id))
 
     def remove(self, player_id):
         with self.db:
@@ -120,14 +162,27 @@ class Store:
             "release": number(d, "release", 0, 10, optional=True)})
 
     def add_round(self, player_id, d):
-        self._insert("rounds", player_id, d, {k: int(number(d, k, 0, 1e6)) for k in ("score", "goals", "shots")})
+        extra = {k: int(number(d, k, 0, 1e6)) for k in ("score", "goals", "shots")}
+        if d.get("opponent") is not None:
+            extra |= {"opponent": int(number(d, "opponent", 1, 2**53)), "against": int(number(d, "against", 0, 1e6)), "game": choice(d, "game", GAMES)}
+            if extra["opponent"] == player_id or d.get("mode") != "match":
+                raise Invalid("Bad opponent")
+        self._insert("rounds", player_id, d, extra)
+
+    def versus(self, player_id, other_id, source):
+        """Their matches against one other player, oldest first."""
+        self.player(player_id, source)
+        self.player(other_id, source)
+        rows = self.db.execute("SELECT time, game, score, goals, against FROM rounds WHERE player_id = ? AND opponent = ? AND source = ? "
+                               "AND mode = 'match' ORDER BY id", (player_id, other_id, source)).fetchall()
+        return [{"time": r["time"], "game": r["game"], "won": r["score"] > 0, "goals": r["goals"], "against": r["against"]} for r in rows]
 
     def players(self, source):
         """Every player with their records from one kind of input."""
-        return [self._records(p, source) for p in self.db.execute("SELECT id, name FROM players ORDER BY name COLLATE NOCASE")]
+        return [self._records(p, source) for p in self.db.execute("SELECT id, name, look, roster FROM players ORDER BY name COLLATE NOCASE")]
 
     def player(self, player_id, source):
-        p = self.db.execute("SELECT id, name FROM players WHERE id = ?", (player_id,)).fetchone()
+        p = self.db.execute("SELECT id, name, look, roster FROM players WHERE id = ?", (player_id,)).fetchone()
         if not p:
             raise Invalid("That player no longer exists")
         return self._records(p, source)
@@ -147,7 +202,8 @@ class Store:
         free = [{"goalie": g, "spot": p_, "score": n} for (g, p_), n in sorted(streaks.items(), key=lambda kv: -kv[1])]
         played = self.db.execute("SELECT COUNT(*) AS n, COALESCE(SUM(score > 0), 0) AS won FROM rounds WHERE player_id = ? AND source = ? AND mode = 'match'",
                                  (p["id"], source)).fetchone()
-        return {"matches": played["n"], "won": played["won"], "id": p["id"], "name": p["name"], "shots": len(shots), "goals": sum(s["result"] == "goal" for s in shots),
+        return {"matches": played["n"], "won": played["won"], "id": p["id"], "name": p["name"], "look": json.loads(p["look"]) if p["look"] else None, "roster": p["roster"], "shots": len(shots),
+                "onnet": sum(s["result"] in ("goal", "save") for s in shots), "goals": sum(s["result"] == "goal" for s in shots),
                 "hardest": max((s["mph"] for s in shots if s["mph"] is not None), default=None),
                 "best": {"free": free, **{m: [{k: r[k] for k in ("goalie", "spot", "score")} for r in rounds if r["mode"] == m] for m in SCORED}}}
 

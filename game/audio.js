@@ -45,6 +45,11 @@ export function play(name, { gain = 1, rate = 1, delay = 0 } = {}) {
     const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime; o.type = go ? 'square' : 'sine'; o.frequency.value = go ? 1320 : 880; g.gain.setValueAtTime(go ? 0.22 : 0.16, t); g.gain.exponentialRampToValueAtTime(0.001, t + (go ? 0.4 : 0.14));
     o.connect(g); g.connect(out); g.connect(echo); o.start(); o.stop(t + 0.45); return;
   }
+  if (name === 'drum' || name === 'boom') { // for the match intro: a low skin drum, and a much bigger one
+    const big = name === 'boom', t = ctx.currentTime + delay, long = big ? 1.5 : 0.35, o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(big ? 120 : 105, t); o.frequency.exponentialRampToValueAtTime(big ? 34 : 52, t + long * 0.5); g.gain.setValueAtTime((big ? 0.9 : 0.4) * gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + long);
+    o.connect(g); g.connect(out); g.connect(echo); o.start(t); o.stop(t + long); return;
+  }
   const [files, loud, wet] = EVENTS[name], b = clips[files[Math.random() * files.length | 0]]; if (!b) return;
   const s = ctx.createBufferSource(), g = ctx.createGain(), w = ctx.createGain();
   s.buffer = b; s.playbackRate.value = rate * (0.96 + Math.random() * 0.08); g.gain.value = loud * gain; w.gain.value = wet;

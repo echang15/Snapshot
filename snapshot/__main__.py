@@ -1,4 +1,5 @@
 import argparse
+from pathlib import Path
 
 from . import config
 
@@ -22,12 +23,17 @@ def main():
     r.add_argument("--seconds", type=float, default=20)
     p = sub.add_parser("replay", help="run a recorded clip through the tracker and game")
     p.add_argument("name")
+    t = sub.add_parser("roster", help="get the team's roster from its site, with pictures from a folder")
+    t.add_argument("folder", type=Path, help="pictures named like jane-doe.png")
     a = ap.parse_args()
     cfg = config.load()
 
     if a.cmd == "cameras":
         from .capture import list_cameras
         list_cameras()
+    elif a.cmd == "roster":
+        from .roster import update
+        update(a.folder)
     elif a.cmd == "record":
         from .capture import record
         record(cfg, a.name, a.seconds)

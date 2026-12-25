@@ -1,6 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Snapshot calibration</title>
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}img{position:fixed;inset:0;margin:auto;width:min(100vw,177.78vh);height:min(100vh,56.25vw)}</style></head>
-<body onclick="document.documentElement.requestFullscreen()"><img src="/api/pattern.png" alt="Calibration markers. Click for full screen."></body>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}</style></head>
+<body onclick="document.documentElement.requestFullscreen()"><img src="/api/pattern.png" alt="Calibration markers. Click for full screen.">
+<script type="module">
+import { lay } from './screen.js';
+const v = await fetch('/api/venue').then((r) => r.json()), draw = () => lay(document.querySelector('img'), v.imageWidth / v.imageHeight, v.screen);
+addEventListener('resize', draw); draw();
+</script></body>
 </html>

@@ -11,6 +11,10 @@ import { Report } from './report.js';
 import { reaction, react, Habits } from './moves.js';
 import { ZONES, TARGET, summarize, nextTarget, judge, describe, releasePoints } from './feedback.js';
 import { Match, GAMES } from './match.js';
+import { Wardrobe } from './avatar.js';
+import { Intro, Fitting } from './intro.js';
+import { lay, fits, plain } from './screen.js';
+import { lookOf, FACES, SKINS, VISORS } from './profile.js';
 import { makePlan, progress, PLAN_SHOTS } from './plans.js';
 import { arrows, command, steer, steerGroups } from './clicker.js';
 
@@ -38,7 +42,7 @@ camera.position.copy(eye);
 const tv = new Broadcast(renderer, scene, camera);
 const rink = buildRink(scene, renderer);
 const goalie = await Goalie.load(renderer.capabilities.getMaxAnisotropy()); scene.add(goalie.group);
-const skater = await loadSkater(); scene.add(skater);
+const wardrobe = new Wardrobe(await loadSkater(), goalie.part.mask), skater = wardrobe.dress({ number: 17, face: 0, skin: 0, visor: 'clear' }, 'black'); scene.add(skater);
 const effects = new Effects(scene), puck = effects.puck;
 const ring = new THREE.Group(); { // marks the target on the net, in front of everything
   const glow = (geo, opacity) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfeb81c).multiplyScalar(1.5), transparent: true, opacity, depthTest: false, depthWrite: false })); m.renderOrder = 20; ring.add(m); };
@@ -46,11 +50,12 @@ const ring = new THREE.Group(); { // marks the target on the net, in front of ev
   ring.visible = false; rink.group.add(ring);
 }
 
+let fit = venue.screen, picture = null; // fit: how the picture is bent onto the tarp's marks. picture: its size, and where the mouse is on it
 let detail = 1, slow = 0; // on a computer that can't keep up, draw fewer pixels
 function resize() {
-  const a = venue.imageWidth / venue.imageHeight, w = Math.min(innerWidth, innerHeight * a), h = w / a;
-  Object.assign($('stage').style, { width: w + 'px', height: h + 'px' }); $('stage').style.setProperty('--u', w / 100 + 'px');
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * detail); renderer.setSize(w, h, false); tv.resize(); tarpView();
+  const a = venue.imageWidth / venue.imageHeight, { w, h } = picture = lay($('stage'), a, fit);
+  $('stage').style.setProperty('--u', w / 100 + 'px');
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * detail); renderer.setSize(w, h, false); tv.resize(); camera.aspect = a; tarpView();
 }
 /** Draws from the shooter's eye, through the tarp. Replays use their own camera. */
 function tarpView() {
@@ -59,7 +64,7 @@ function tarpView() {
   camera.projectionMatrix.makePerspective((L - eye.x) * k, (-L - eye.x) * k, (B + venue.imageHeight - eye.y) * k, (B - eye.y) * k, n, 90, camera.coordinateSystem, camera.reversedDepth);
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize', () => { resize(); if (!$('align').hidden) openAlign(); }); resize();
 
 // ---- Game state
 let spotLayout, stance, live = null, trip = null, // trip: the current skate toward the net
@@ -67,15 +72,16 @@ let spotLayout, stance, live = null, trip = null, // trip: the current skate tow
   lamp = 0, bannerTimer;
 const padSpot = new THREE.Vector3(venue.puckX, 0, venue.puckToTarp); // where the real puck waits
 let easeFrom = null, easeT = 0, shownPose = null, wasDown = 0, waited = 0;
-let replay = null, wipeTimer; // replay: the goal being shown again
+let replay = null, wipeTimer, covered = false; // replay: the goal being shown again
+let show = null; // the match intro or the avatar fitting, while it has the arena
 const habits = new Habits();
 let input = 'mouse', noticeTimer; // input: where shots come from, as the server reports it
 let shots = []; // this session's shots, all players; the full history is on the server
 const goalieOf = (player) => { const g = goalies[player?.id ?? 'guest']; return g && dialsOf(g) ? g : 'college'; };
 const level = () => levelFor(goalieOf(players.current));
-const PANELS = { players: 'p', difficulty: 'g', picture: 'b', report: 'h', matchup: '7', planner: '8', go: null }; // panel: the key that closes it again
+const PANELS = { question: null, session: 'w', players: 'p', difficulty: 'g', picture: 'b', report: 'h', matchup: '7', planner: '8', avatar: 'v', align: 'l', go: null }; // panel: the key that closes it again
 const openPanel = () => Object.keys(PANELS).find((id) => !$(id).hidden);
-const paused = () => !!openPanel() || !$('pattern').hidden; // someone is at the keyboard, not shooting
+const paused = () => !!openPanel() || !$('pattern').hidden || !$('whole').hidden; // someone is at the keyboard, not shooting
 
 /** The rink as it is drawn right now. */
 const layoutNow = () => (trip ? trip.run.at(trip.t) : spotLayout);
@@ -88,7 +94,7 @@ function reposition() {
 
 /** A shot from the cameras or the mouse. x, y: metres on the tarp. age: seconds since it hit. */
 function takeShot({ x, y, speed, flightSpeed, age = 0, simulated }) {
-  if (paused()) return;
+  if (paused() || show) return;
   if (round && round.state !== 'running') return;
   if (replay || (round?.drill === 'aim' && (live || !round.target)) || (round?.drill === 'quick' && live)) return;
   $('stage').classList.remove('menu');
@@ -188,7 +194,7 @@ function banner(html, ms) { $('center').innerHTML = html; $('center').hidden = f
 const esc = (text) => { const e = document.createElement('i'); e.textContent = text; return e.innerHTML; };
 /** Starts a game. extra: `steps` for a practice plan. */
 function setMode(m, extra = {}) {
-  mode = m; clearTimeout(bannerTimer); stopReplay(); $('center').hidden = true; $('game').hidden = m === 'free';
+  mode = m; clearTimeout(bannerTimer); endShow(); stopReplay(); $('center').hidden = true; $('game').hidden = m === 'free';
   if (m !== 'match') match = null;
   $('right').classList.toggle('vs', m === 'match'); $('versus').hidden = m !== 'match';
   for (const e of document.querySelectorAll('#right [data-m]')) e.hidden = m !== 'free' && e.dataset.m !== m; // in a game, only its own record
@@ -279,11 +285,18 @@ function nextTrip() {
 
 // ---- Head to head
 const turnDrill = () => (match.game === 'duel' ? { drill: 'skate', kind: 'shootout', of: 1 } : { drill: 'aim', of: Infinity });
-function startMatch(game, ids) {
-  match = new Match(game, ids.map((id) => players.list.find((p) => p.id === id)).filter(Boolean));
-  if (match.people.length < 2) { match = null; return; }
-  step(match.current); setMode('match'); drawVersus();
+function startMatch(game, ids, rematch) {
+  const people = ids.map((id) => players.list.find((p) => p.id === id)).filter(Boolean); if (people.length < 2) return;
+  const begin = () => { match = new Match(game, people); step(match.current); setMode('match'); drawVersus(); };
+  if (people.length > 2) return begin();
+  setMode('free');
+  const games = players.versus(...people).catch(() => null);
+  show = new Intro(theatre, { people, label: GAMES[game].label, games, box: $('intro'), play, effects, brief: rematch }); show.begin = begin; $('stage').classList.add('show');
 }
+const theatre = { scene, camera, rink, goalie, skater, puck, ring, wardrobe };
+/** The intro is over, or someone wants to get on with it. */
+function leaveIntro() { if (show.leaving) return; const { begin } = show; show.leaving = true; wipe(begin); }
+function endShow() { if (!show) return; show.end(); show = null; $('stage').classList.remove('show'); tarpView(); }
 const step = (person) => { const p = players.list.find((q) => q.id === person.id); if (p) players.select(p); };
 /** The shooter's attempt is over: score it and bring up whoever is next. */
 function nextTurn() {
@@ -298,19 +311,21 @@ function drawVersus() {
     name.textContent = p.name; score.textContent = match.game === 'duel' ? p.goals : ''; marks.textContent = match.game === 'duel' ? p.marks.map((m) => (m ? '●' : '○')).join('') : match.letters(p) || '-'; row.append(name, score, marks); return row;
   }));
 }
+/** For a match between two: who the other was, so their record against each other can be kept. */
+const versus = (p) => { const [a, b] = match.people, q = p === a ? b : a; return match.people.length === 2 ? { game: match.game, opponent: q.id, against: q.goals } : {}; };
 function endMatch(said) {
   round.state = 'over'; round.target = null; const { source } = round;
   banner(`${esc(match.winner.name)} wins!<small>${esc(said)}</small><small>${match.people.map((p) => `${esc(p.name)} ${match.game === 'duel' ? p.goals : match.letters(p) || 'no letters'}`).join(' &nbsp; ')}</small><small>Next or Space: rematch &nbsp; 1: free shoot</small>`);
-  for (const p of match.people) players.save(players.list.find((q) => q.id === p.id), 'rounds', { source, mode, goalie: goalieOf(p), spot: match.game === 'duel' ? 'rush' : settings.spot, distance: Math.round(spotLayout.dist / FT), score: +(p === match.winner), goals: p.goals, shots: p.taken });
+  for (const p of match.people) players.save(players.list.find((q) => q.id === p.id), 'rounds', { source, mode, goalie: goalieOf(p), spot: match.game === 'duel' ? 'rush' : settings.spot, distance: Math.round(spotLayout.dist / FT), score: +(p === match.winner), goals: p.goals, shots: p.taken, ...versus(p) });
   play('horn'); play('cheer'); rink.cheer();
 }
 
 /** Sweeps the team colours across the screen, and changes the picture behind them. */
 function wipe(change) {
   clearTimeout(wipeTimer); $('wipe').hidden = true; void $('wipe').offsetWidth; $('wipe').hidden = false;
-  wipeTimer = setTimeout(() => { change(); wipeTimer = setTimeout(() => { $('wipe').hidden = true; }, 420); }, 330);
+  wipeTimer = setTimeout(() => { covered = true; change(); covered = false; wipeTimer = setTimeout(() => { $('wipe').hidden = true; }, 420); }, 330);
 }
-function stopReplay() { clearTimeout(wipeTimer); $('wipe').hidden = true; $('stage').classList.remove('replay'); if (replay) { replay = null; tarpView(); } }
+function stopReplay() { if (!covered) { clearTimeout(wipeTimer); $('wipe').hidden = true; } $('stage').classList.remove('replay'); if (replay) { replay = null; tarpView(); } }
 function endReplay() { if (!replay || replay.leaving) return; replay.leaving = true; wipe(() => { replay = null; $('stage').classList.remove('replay'); tarpView(); nextTrip(); }); }
 
 function endRound() {
@@ -350,6 +365,79 @@ DIALS.forEach((d, i) => {
 });
 $('dclose').addEventListener('click', closeDifficulty);
 
+// ---- Lining the picture up with the tarp's marks, by hand or with the camera
+let quad = null, corner = 0, big = true, saving, finding = null; // finding: the camera's task while it looks for the pattern
+const ASPECT = venue.imageWidth / venue.imageHeight, SIDES = ['Top left', 'Top right', 'Bottom right', 'Bottom left'];
+async function setup(path, body) {
+  const r = await fetch('/api/setup' + path, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || 'Snapshot had a problem'); return data;
+}
+function openAlign(say) {
+  if (!document.fullscreenElement && innerHeight < screen.height - 2) say = 'Press F for full screen first. The fit only counts for the screen it was made on.';
+  quad = structuredClone(fits(fit, innerWidth, innerHeight) ? fit.quad : plain(ASPECT, innerWidth, innerHeight));
+  $('align').hidden = $('frame').hidden = false; $('alsay').textContent = say || 'Move each corner of the gold frame onto its tape mark on the tarp: arrow keys, the buttons below, or drag it with the mouse.'; drawAlign();
+}
+function drawAlign() {
+  [...$('alcorner').children].forEach((b, i) => b.setAttribute('aria-pressed', i === corner)); [...$('frame').children].forEach((e, i) => { e.className = i === corner ? 'on' : ''; }); $('alstep').textContent = big ? 'Big steps' : 'Small steps';
+}
+/** Moves a corner to a place on the projector's screen, given as shares of it. */
+function moveCorner(i, x, y) {
+  const next = structuredClone(quad), turn = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); next[i] = [Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))];
+  if (next.some((p, k) => turn(p, next[(k + 1) % 4], next[(k + 2) % 4]) < 0.05)) return; // it would fold over
+  if (x < 0 || x > 1 || y < 0 || y > 1) $('alsay').textContent = 'That\'s as far as the projector\'s light goes. Move the projector back a little, then carry on.';
+  quad = next; fit = { quad, size: [innerWidth, innerHeight] }; resize(); clearTimeout(saving); saving = setTimeout(saveFit, 400);
+}
+function saveFit() { clearTimeout(saving); saving = null; setup('/screen', fit || { quad: null }).catch((e) => notice(`Not saved: ${e.message}`, true)); }
+const nudge = (dx, dy, step = big ? 0.01 : 0.001) => moveCorner(corner, quad[corner][0] + dx * step, quad[corner][1] + dy * step * innerWidth / innerHeight);
+SIDES.forEach((name, i) => { const b = document.createElement('button'); b.textContent = name; b.addEventListener('click', () => { corner = i; drawAlign(); }); $('alcorner').append(b); });
+for (const b of $('almove').querySelectorAll('[data-by]')) b.addEventListener('click', () => nudge(...b.dataset.by.split(',').map(Number)));
+$('alstep').addEventListener('click', () => { big = !big; drawAlign(); });
+$('alreset').addEventListener('click', () => { fit = null; resize(); saveFit(); openAlign(); });
+$('alfind').addEventListener('click', () => find('align')); $('alcam').addEventListener('click', () => find('auto'));
+/** Shows the pattern and waits for the camera. align: fit the picture to the tarp. auto: calibrate the camera from the picture. */
+async function find(task) {
+  const cameras = input === 'camera', say = (text) => { $('finding').textContent = `${text} Esc cancels.`; }; let end = ''; if (saving) saveFit();
+  finding = task; $('finding').hidden = false; say('Starting the camera...');
+  try {
+    await setup('/camera', { camera: 'tarp', task, show: true, size: [innerWidth, innerHeight] });
+    for (let i = 0; finding; i++) {
+      const { bench: b, screen: s } = await setup('');
+      if (b.state === 'done') { if (task === 'align') { fit = s; resize(); end = 'Lined up. Check that the gold frame touches all four marks. If it doesn\'t, the camera has moved: line it up by hand, then set the camera from it.'; } else end = b.message; break; }
+      if (b.state === 'failed' || b.state === 'off') throw new Error(b.message || 'The camera stopped.');
+      if (b.message) say(b.message); else if (b.state === 'running') say(i > 25 ? 'Can\'t find the pattern. Is the IR filter off, and can the camera see the whole picture?' : 'Looking for the pattern. Keep everything still.');
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  } catch (e) { end = e.message; }
+  finding = null; $('finding').hidden = true;
+  try { await (cameras ? setup('/source', { source: 'cameras' }) : setup('/camera', { task: null })); } catch (e) { end += ` The cameras didn't start again: ${e.message}`; }
+  if (!$('align').hidden) openAlign(end);
+}
+
+// ---- Who's shooting: asked when a session starts
+function card(name, number, picture, on, run) {
+  const b = document.createElement('button'), face = document.createElement(picture ? 'img' : 'i'), label = document.createElement('span'), n = document.createElement('b');
+  if (picture) Object.assign(face, { src: picture, alt: '' }); else face.textContent = number; n.textContent = number; label.append(n, name); b.append(face, label); if (on) b.setAttribute('aria-current', 'true'); b.addEventListener('click', run); return b;
+}
+function openSession() { $('session').hidden = false; $('localerror').textContent = ''; $('session').querySelector('.close').textContent = players.current ? `Carry on as ${players.current.name}` : 'Play as a guest'; drawSession(); ($('cards').querySelector('[aria-current]') || $('cards').firstElementChild || $('localname')).focus({ focusVisible: true }); }
+function drawSession() {
+  const here = players.list.map((p) => ({ name: p.name, number: lookOf(p).number, picture: p.picture, roster: p.roster, on: p.id === players.current?.id, run: () => shooter(p) }));
+  const all = [...here, ...players.waiting.map((m) => ({ ...m, roster: m.slug, run: async () => { const p = await players.join(m); if (p) shooter(p); else if (!$('session').hidden) openSession(); } }))];
+  all.sort((a, b) => !a.roster - !b.roster || a.number - b.number || a.name.localeCompare(b.name)); $('cards').replaceChildren(...all.map((c) => card(c.name, c.number, c.picture, c.on, c.run)));
+}
+function shooter(p) { players.select(p); closePanel('session'); }
+$('newlocal').addEventListener('submit', async (e) => { e.preventDefault(); if (await players.add($('localname').value)) { $('localname').value = ''; closePanel('session'); openAvatar(); } else $('localerror').textContent = $('error').textContent; });
+
+// ---- Avatar panel: tried on in the arena, beside the panel
+function openAvatar() {
+  const who = players.current; if (!who) return notice('Add yourself as a player first (P)', true);
+  leaveRound(); live = null; $('awho').textContent = who.name; $('avatar').hidden = false; $('stage').classList.add('show'); show = new Fitting(theatre, lookOf(who)); drawAvatar();
+}
+function setLook(to) { const look = { ...lookOf(players.current), ...to }; players.setLook(players.current, look); show.wear(look); drawAvatar(); }
+function drawAvatar() { const look = lookOf(players.current); $('anumber').textContent = look.number; for (const b of $('avatar').querySelectorAll('[data-k]')) b.setAttribute('aria-pressed', String(look[b.dataset.k]) === b.dataset.v); }
+for (const b of $('avatar').querySelectorAll('[data-by]')) b.addEventListener('click', () => setLook({ number: (lookOf(players.current).number + +b.dataset.by + 100) % 100 }));
+for (const [box, k, options] of [['aface', 'face', Array.from({ length: FACES }, (_, i) => [i, i + 1])], ['askin', 'skin', Array.from({ length: SKINS }, (_, i) => [i, i + 1])], ['avisor', 'visor', Object.entries(VISORS)]])
+  for (const [v, name] of options) { const b = document.createElement('button'); b.textContent = name; b.dataset.k = k; b.dataset.v = v; b.addEventListener('click', () => setLook({ [k]: v })); $(box).append(b); }
+
 // ---- Picture panel
 const applyPicture = () => tv.setPicture(settings.picture);
 applyPicture();
@@ -381,7 +469,7 @@ function notice(text, bad) {
   clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 3500);
 }
 const players = new Players({
-  spot: () => settings.spot, goalieOf, onNotice: notice, onDifficulty: () => openDifficulty(),
+  spot: () => settings.spot, goalieOf, onNotice: notice, onDifficulty: () => openDifficulty(), onAvatar: () => openAvatar(),
   onRemove: (p) => { delete goalies[p.id]; store('goalies', goalies); },
   onChange: () => { reposition(); if (round?.state === 'over') setMode(DRILLS[mode] ? mode : 'free'); drawStats(); showResult('Ready', '', null); },
 });
@@ -423,7 +511,9 @@ const actions = {
   next: () => { if (!midRound()) players.next(); },
   free: () => setMode('free'), timed: () => setMode('timed'), shootout: () => setMode('shootout'), rush: () => setMode('rush'), target: () => setMode('target'), quick: () => setMode('quick'),
   match: () => { if (!midRound()) openMatchup(); }, plan: () => { if (!midRound()) openPlanner(); }, setup: () => window.open('/setup.html', 'setup'),
-  picture: () => { $('picture').hidden = false; }, report: () => { if (!midRound()) report.open(); },
+  session: () => { if (!midRound()) { leaveRound(); openSession(); } },
+  align: () => { if (!midRound()) { leaveRound(); if (!document.fullscreenElement && innerHeight < screen.height - 2) actions.full(); openAlign(); } },
+  picture: () => { $('picture').hidden = false; }, avatar: () => { if (!midRound()) openAvatar(); }, report: () => { if (!midRound()) report.open(); },
   level: () => { if (!midRound()) openDifficulty(); },
   spot: () => changeSpot(1), spotBack: () => changeSpot(-1),
   go: () => { // get on with it: skip the replay, start early, call another corner, or play again
@@ -437,10 +527,17 @@ const actions = {
   export: exportCsv,
   reset: () => { shots = shots.filter((q) => q.player !== players.current?.id); drawStats(); showResult('Ready', '', null); },
 };
-const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', c: 'setup', b: 'picture', h: 'report', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next', m: 'mute', '-': 'quieter', '=': 'louder', '+': 'louder' };
+const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', c: 'setup', b: 'picture', v: 'avatar', l: 'align', w: 'session', h: 'report', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next', m: 'mute', '-': 'quieter', '=': 'louder', '+': 'louder' };
+const ALWAYS = ['mute', 'louder', 'quieter', 'full'];
 addEventListener('keydown', (e) => { unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (finding) { if (e.key === 'Escape' || command(e)) { e.preventDefault(); finding = null; } return; }
+  if (show && !openPanel() && !ALWAYS.includes(keys[e.key.toLowerCase()])) { e.preventDefault(); return leaveIntro(); } // any other key skips the intro
   const id = openPanel(), key = e.key.toLowerCase(), typing = e.target.tagName === 'INPUT' && e.target.type !== 'range', cmd = command(e);
   if (cmd && !(typing && key === '.')) { e.preventDefault(); return clicker(cmd); }
+  if (id === 'align') {
+    const by = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key]; if (by) { e.preventDefault(); return nudge(...by); }
+    if (key === 'f') { e.preventDefault(); return actions.full(); }
+  }
   if (id === 'go' && !typing) { // the menu shows each key, so they work from it too
     if (arrows($(id), key)) return e.preventDefault();
     const b = $(id).querySelector(`[data-id="${keys[key]}"]`); if (b && key !== ' ') { e.preventDefault(); if (!b.disabled) b.click(); return; }
@@ -450,18 +547,18 @@ addEventListener('keydown', (e) => { unlock(); if (e.repeat || e.ctrlKey || e.me
   const a = keys[key]; if (a) { e.preventDefault(); actions[a](); } });
 /** A press on the presentation clicker. */
 function clicker(cmd) {
-  const id = openPanel(); $('stage').classList.remove('menu');
+  const id = openPanel(); $('stage').classList.remove('menu'); if (show && !id) return leaveIntro();
   if (id) return cmd === 'menu' ? closePanel(id) : id === 'go' ? steerGroups($(id), cmd) : steer($(id), cmd);
   if (cmd === 'next' && (round || replay)) actions.go(); else openGo();
 }
-function again() { if (match) startMatch(match.game, match.people.map((p) => p.id)); else if (mode === 'plan') openPlanner(); else setMode(mode); }
+function again() { if (match) startMatch(match.game, match.people.map((p) => p.id), true); else if (mode === 'plan') openPlanner(); else setMode(mode); }
 
 // ---- The menu: [action, name] in groups. An action's key comes from `keys`. STAYS: leave the menu open afterwards.
 const MENU = {
   Play: [['free', 'Free shoot'], ['timed', '60 seconds'], ['shootout', 'Shootout'], ['rush', 'Rush'], ['match', 'Match']],
   Practice: [['target', 'Targets'], ['quick', 'Quick release'], ['plan', 'Weekly plan'], ['report', 'My shots']],
-  Player: [['next', 'Next player'], ['players', 'Players and records'], ['spot', () => `From: ${SPOTS[settings.spot].label}`], ['level', () => `Goalie: ${level().label}`]],
-  Settings: [['mute', () => $('sound').textContent], ['picture', 'Picture'], ['full', 'Full screen'], ['setup', 'Cameras and setup'], ['export', 'Export shots'], ['reset', 'Clear session stats']],
+  Player: [['session', 'Who\'s shooting'], ['next', 'Next player'], ['players', 'Players and records'], ['avatar', 'Avatar'], ['spot', () => `From: ${SPOTS[settings.spot].label}`], ['level', () => `Goalie: ${level().label}`]],
+  Settings: [['align', 'Line up picture'], ['mute', () => $('sound').textContent], ['picture', 'Picture'], ['full', 'Full screen'], ['setup', 'Cameras and setup'], ['export', 'Export shots'], ['reset', 'Clear session stats']],
 };
 const STAYS = ['next', 'spot', 'mute', 'full'];
 function openGo() { $('go').hidden = false; drawGo(); $('gotop').firstElementChild.focus({ focusVisible: true }); }
@@ -487,8 +584,9 @@ function openMatchup() { lineup = lineup.filter((id) => players.list.some((p) =>
 function drawMatchup() {
   const button = (text, on, run) => { const b = document.createElement('button'); b.textContent = text; b.setAttribute('aria-pressed', on); b.addEventListener('click', () => { const box = b.parentElement, i = [...box.children].indexOf(b); run(); drawMatchup(); $(box.id).children[i]?.focus(); }); return b; };
   $('games').replaceChildren(...Object.entries(GAMES).map(([id, g]) => button(g.label, id === game, () => { game = id; }))); $('rules').textContent = GAMES[game].about;
-  $('lineup').replaceChildren(...players.list.map((p) => { const at = lineup.indexOf(p.id); return button(at < 0 ? p.name : `${at + 1}. ${p.name}`, at >= 0, () => { lineup = at < 0 ? [...lineup, p.id] : lineup.filter((id) => id !== p.id); }); }));
-  if (players.list.length < 2) $('lineup').textContent = 'Add at least two players first (P).';
+  $('lineup').replaceChildren(...players.list.map((p) => { const at = lineup.indexOf(p.id); return button(at < 0 ? p.name : `${at + 1}. ${p.name}`, at >= 0, () => { lineup = at < 0 ? [...lineup, p.id] : lineup.filter((id) => id !== p.id); }); }),
+    ...players.waiting.map((m) => { const b = document.createElement('button'); b.textContent = m.name; b.className = 'waiting'; b.addEventListener('click', async () => { const p = await players.join(m); if (p && !lineup.includes(p.id)) lineup = [...lineup, p.id]; drawMatchup(); $('startmatch').disabled ? $('lineup').firstElementChild.focus() : $('startmatch').focus({ focusVisible: true }); }); return b; }));
+  if (players.list.length + players.waiting.length < 2) $('lineup').textContent = 'Add at least two players first (P).';
   $('startmatch').disabled = lineup.length < 2;
 }
 $('startmatch').addEventListener('click', () => { closePanel('matchup'); startMatch(game, lineup); });
@@ -506,34 +604,42 @@ async function openPlanner() {
   $('startplan').disabled = false; $('startplan').focus({ focusVisible: true });
 }
 $('startplan').addEventListener('click', () => { if (!plan) return; const { steps, beat } = plan; closePanel('planner'); setMode('plan', { steps, beat }); });
-const closePanel = (id) => { $(id).hidden = true; document.activeElement?.blur(); };
-for (const id of ['picture', 'report', 'matchup', 'planner']) $(id).querySelector('.close').addEventListener('click', () => closePanel(id));
-$('menu').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { actions[b.dataset.act](); b.blur(); } });
+const closePanel = (id) => { if (id === 'question') return players.unask(); $(id).hidden = true; if (id === 'session') sessionStorage.setItem('snapshot.asked', 1); if (id === 'avatar') endShow(); if (id === 'align') { $('frame').hidden = true; if (saving) saveFit(); } document.activeElement?.blur(); };
+for (const id of ['session', 'picture', 'align', 'avatar', 'report', 'matchup', 'planner']) $(id).querySelector('.close').addEventListener('click', () => closePanel(id));
+$('menu').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (show && !ALWAYS.includes(b.dataset.act)) { if (openPanel()) closePanel('avatar'); else return leaveIntro(); } actions[b.dataset.act](); b.blur(); });
 let idle; const wake = (e) => {
   // The menu opens from the top edge, above the crossbar, so it never blocks a mouse shot.
-  if (e) { const b = $('view').getBoundingClientRect(); const open = $('stage').classList.contains('menu') && !!e.target.closest?.('#menu'); $('stage').classList.toggle('menu', open || (e.clientY - b.top) / b.height < 0.055); }
+  if (e) { const [, y] = picture.at(e.clientX, e.clientY); const open = $('stage').classList.contains('menu') && !!e.target.closest?.('#menu'); $('stage').classList.toggle('menu', open || y < 0.055); }
   $('stage').classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => $('stage').classList.add('idle'), 6000); };
 addEventListener('mousemove', wake); wake(); $('stage').classList.add('menu');
 
 // Mouse shots: hold to charge, release to shoot at the pointer.
 let charge = null;
 const power = () => 30 + 60 * Math.min(1, (performance.now() - charge) / 900);
-$('view').addEventListener('pointerdown', () => { unlock(); if (replay) return endReplay(); charge = performance.now(); $('power').hidden = false; });
+let drag = null; // lining up: the corner being dragged, and how far from it the mouse took hold
+addEventListener('pointerdown', (e) => {
+  if ($('align').hidden || finding || e.target.closest?.('#align')) return;
+  const x = e.clientX / innerWidth, y = e.clientY / innerHeight, far = quad.map((q) => Math.hypot(q[0] - x, q[1] - y)); corner = far.indexOf(Math.min(...far)); drag = [quad[corner][0] - x, quad[corner][1] - y]; drawAlign();
+});
+addEventListener('pointermove', (e) => { if (drag) moveCorner(corner, e.clientX / innerWidth + drag[0], e.clientY / innerHeight + drag[1]); });
+addEventListener('pointerup', () => { drag = null; });
+$('view').addEventListener('pointerdown', () => { if (!$('align').hidden) return; unlock(); if (show) return openPanel() ? undefined : leaveIntro(); if (replay) return endReplay(); charge = performance.now(); $('power').hidden = false; });
 addEventListener('pointerup', (e) => {
   if (charge === null) return;
-  const b = $('view').getBoundingClientRect(), mph = power(); charge = null; $('power').hidden = true;
-  takeShot({ x: ((e.clientX - b.left) / b.width - 0.5) * venue.imageWidth, y: venue.imageBottom + (1 - (e.clientY - b.top) / b.height) * venue.imageHeight, speed: mph * MPH, simulated: true });
+  const [u, v] = picture.at(e.clientX, e.clientY), mph = power(); charge = null; $('power').hidden = true;
+  takeShot({ x: (u - 0.5) * venue.imageWidth, y: venue.imageBottom + (1 - v) * venue.imageHeight, speed: mph * MPH, simulated: true });
 });
 
 /** Fills the picture with the calibration pattern while setup looks for it. */
-function showPattern(what) { const p = $('pattern'); if (what && !p.src.endsWith('.png')) p.src = '/api/pattern.png'; p.hidden = !what; }
+function showPattern(what) { for (const [id, when] of [['pattern', 'pattern'], ['whole', 'whole']]) { const p = $(id); if (what === when && !p.src.endsWith('.png')) p.src = '/api/pattern.png'; p.hidden = what !== when; } }
 function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws`), link = $('link');
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
-    if (m.type === 'hello') { showPattern(m.show); const was = input; input = m.source === 'cameras' ? 'camera' : m.source; if (was !== input) leaveRound(); players.load(input); link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
+    if (m.type === 'hello') { showPattern(m.show); const was = input; input = m.source === 'cameras' ? 'camera' : m.source; if (was !== input) leaveRound(); players.load(input).then(() => { if (!sessionStorage.getItem('snapshot.asked') && !openPanel()) openSession(); }); link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
     else if (m.type === 'shot') takeShot({ x: m.x, y: m.y, speed: m.speed, flightSpeed: m.flight_speed, age: m.age });
     else if (m.type === 'show') showPattern(m.what);
+    else if (m.type === 'screen') { if ($('align').hidden || finding) { fit = m.screen; resize(); } }
     else if (m.type === 'venue') location.reload(); // the room was measured again in setup
     else if (m.type === 'unseen') showResult('Shot not located', 'none', m.speed);
   };
@@ -541,6 +647,7 @@ function connect() {
 }
 
 reposition(); drawStats(); connect();
+if (fit && !fits(fit, innerWidth, innerHeight)) notice('Press F for full screen, so the picture lands on the tarp\'s marks');
 
 // ---- Main loop
 let last = performance.now();
@@ -548,6 +655,10 @@ renderer.setAnimationLoop((now) => {
   const took = now - last, dt = Math.min(0.05, took / 1000); last = now;
   if (took < 250) slow = Math.max(0, slow + (took > 24 ? 1 : -1)); // longer gaps are a hidden tab, not slow drawing
   if (slow > 90 && detail > 0.55) { detail *= 0.8; slow = 0; resize(); }
+  if (show) {
+    show.frame(dt); if (show.done) leaveIntro();
+    setTension(0.6); tv.goal = 0; effects.update(dt, renderer.domElement.height, null); rink.update(now / 1000, dt); tv.render(now / 1000, show.focus); return;
+  }
   if (replay) { replay.tick(dt); if (replay.done) endReplay(); } else tickRound(dt);
   if (charge !== null) $('power').firstElementChild.style.width = (power() - 30) / 0.6 + '%';
   if (live && !replay) {

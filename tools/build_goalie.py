@@ -814,7 +814,8 @@ def collar():
 
 
 def skater():
-    """Net-front teammate, seen from the front, in the black sweater. Origin between his feet; matches SKATER in sim.js."""
+    """Net-front teammate, seen from the front, in the black sweater. game/avatar.js adds his
+    number and recolours him for other players. Origin between his feet; matches SKATER in sim.js."""
     arms = [(np.array(sh), np.array(el), np.array(wr)) for sh, el, wr in
             (((-0.21, 1.36, 0), (-0.38, 1.10, 0.05), (-0.20, 0.90, 0.24)), ((0.21, 1.36, 0), (0.38, 1.12, 0.05), (0.22, 0.98, 0.24)))]
 
@@ -852,7 +853,6 @@ def skater():
             o = sh[:2] + (el - sh)[:2] * u
             c.fill([o - q, o + q, o + q + d * h, o - q + d * h], col, 0.3)
         c.fill([(s * 0.262, 1.02), (s * 0.60, 1.02), (s * 0.60, 0.80), (s * 0.262, 0.80)], WHITE, 0)
-        c.text("17", sh[:2] + (el - sh)[:2] * 0.36, 0.062, WHITE, np.degrees(np.arctan2(d[1], d[0])) + 90, 0, 0.6, 0.6, GREEN)
     c.decal((0.012, 1.240), 0.315, 0.9)
     c.scan("waffle_pique_cotton", 0.14, 0.7)
     c.color *= (1 + 0.03 * noise(c.shape, 0.06 * c.k, 3))[..., None]
@@ -938,7 +938,6 @@ def skater():
     shield = lambda grow: lambda p: ball(p, (0, 1.632, -0.012), (0.112 + grow, 0.150 + grow, 0.150 + grow))
     visor = lambda p: np.maximum(np.maximum(shield(0)(p), -shield(-0.0035)(p)), np.maximum(np.abs(p[..., 1] - 1.618) - 0.042, 0.022 - p[..., 2]))
     h = Sheet(-0.13, 0.13, 1.45, 1.80, 1024, BLACK, 0.28)
-    h.text("17", (0, 1.722), 0.022, WHITE, 0, 0.1, 0.0, 0.3)
     h.wear(6, 0.0)
 
     # ---- Stick

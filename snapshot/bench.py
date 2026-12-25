@@ -5,6 +5,7 @@ One camera is on the bench at a time. Its thread reads frames and works on a tas
   play   look with the exposure used for play
   lens   collect views of the board in lens.html, then work out the lens
   auto   find the projected pattern, then calibrate the tarp camera
+  align  find the pattern filling the projector's screen, then fit the picture to the tarp. The camera must not have moved
 """
 import threading
 import time
@@ -15,7 +16,7 @@ import numpy as np
 from . import calibrate, capture, config
 from .players import Invalid
 
-TASKS = {"view", "play", "lens", "auto"}
+TASKS = {"view", "play", "lens", "auto", "align"}
 IDLE = 12  # seconds without the page asking for anything before the camera is let go
 
 
@@ -27,14 +28,21 @@ class Bench:
 
     def _reset(self, camera, task):
         self.camera, self.task, self.state = camera, task, "opening" if camera else "off"
-        self.gray, self.fps, self.message, self.views, self.found = None, 0.0, "", [], []
+        self.gray, self.fps, self.message, self.views, self.found, self.averaged = None, 0.0, "", [], [], 0
         self.asked = time.monotonic()
 
-    def start(self, camera, task):
-        if camera not in self.cfg["cameras"] or task not in TASKS or (task == "auto" and camera != "tarp"):
+    def start(self, camera, task, size=None):
+        """size: for align, the width and height of the window showing the pattern."""
+        if camera not in self.cfg["cameras"] or task not in TASKS or (task in ("auto", "align") and camera != "tarp"):
             raise Invalid("Bad camera or task")
+        if task == "align":
+            cal, size = config.load_calibration(), window(size)
+            if "tarp" not in cal or calibrate.stale(self.cfg, "tarp", cal):
+                raise Invalid("The tarp camera has to be calibrated first. Line the picture up by hand, then set the camera from it.")
+            self.plane = cal["tarp"]
         self.stop()
         self._reset(camera, task)
+        self.size = size
         self.quit = threading.Event()
         self.thread = threading.Thread(target=self._run, args=(self.quit,), daemon=True, name="bench")
         self.thread.start()
@@ -80,15 +88,32 @@ class Bench:
                 self.fps, since, n = n / (now - since), now, 0
             if self.task == "lens" and self._lens(gray):
                 return
-            if self.task == "auto":
+            if self.task in ("auto", "align"):
                 # A DLP projector draws its colours one after another, so average several frames.
                 g = gray.astype(np.float32)
                 mean = g if mean is None else cv2.addWeighted(mean, 0.9, g, 0.1, 0)
+                if self.task == "align":
+                    if self._align(mean.astype(np.uint8)):
+                        return
+                    continue
                 solved = calibrate.solve_pattern(mean.astype(np.uint8), self.cfg, calibrate.lens_for("tarp"))
                 if solved:
                     calibrate.save_plane(self.cfg, "tarp", solved[0])
                     self.state, self.message = "done", f"Calibrated. Average error {solved[1] * 100:.1f} cm (under 1 cm is good)."
                     return
+
+    def _align(self, gray):
+        self.averaged += 1
+        quad = calibrate.solve_screen(gray, self.cfg, self.plane) if self.averaged > 20 else None
+        if quad is None:
+            return False
+        out = calibrate.out_of_reach(quad)
+        if out:
+            self.message = f"The projector's light doesn't reach the {' or '.join(out)} mark. Move it back or turn it a little."
+            return False
+        calibrate.save_screen(self.cfg, quad, self.size)
+        self.state, self.message = "done", "The picture is lined up."
+        return True
 
     def _lens(self, gray):
         found = calibrate.find_board(gray)
@@ -136,6 +161,25 @@ class Bench:
         return {"camera": self.camera, "task": self.task, "state": self.state, "message": self.message, "fps": round(self.fps),
                 "size": None if gray is None else gray.shape[::-1], "light": None if gray is None else round(float(gray[::8, ::8].mean())),
                 "views": len(self.views), "needed": calibrate.VIEWS, "found": self.found}
+
+
+def window(size):
+    if not isinstance(size, list) or len(size) != 2 or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 100 <= v <= 20000 for v in size):
+        raise Invalid("Bad window size")
+    return size
+
+
+def set_screen(cfg, quad, size):
+    """Fits the picture to four corners placed by hand. quad None: back to plain."""
+    if quad is not None:
+        size = window(size)
+        try:
+            quad = np.array(quad, np.float32).reshape(4, 2)
+        except (TypeError, ValueError):
+            raise Invalid("Four corners are needed") from None
+        if not (np.isfinite(quad).all() and (quad >= 0).all() and (quad <= 1).all()) or not cv2.isContourConvex(quad) or cv2.contourArea(quad, True) < 0.05:
+            raise Invalid("Those corners don't form a usable picture")
+    calibrate.save_screen(cfg, quad, size)
 
 
 # ---- Settings. path in config.json: (lowest, highest, label)
@@ -202,5 +246,5 @@ def settings(cfg):
         cams[name] = {**{k: spec[k] for k in ("index", "fps", "exposure")}, "enabled": name == "tarp" or spec.get("enabled", True),
                       "lens": f"lens_{name}" in cal, "calibrated": "no" if not plane else "stale" if calibrate.stale(cfg, name, cal) else "yes",
                       "clicks": calibrate.click_targets(cfg, name)[1]}
-    return {"venue": cfg["venue"], "side_camera_ft": cfg["side_camera_ft"], "display_lag_ms": cfg.get("display_lag_ms", 60),
+    return {"venue": cfg["venue"], "screen": calibrate.screen(cfg), "side_camera_ft": cfg["side_camera_ft"], "display_lag_ms": cfg.get("display_lag_ms", 60),
             "threshold": cfg["tracking"]["threshold"], "marks": [marks[0][0], marks[1][0], marks[2][1]], "cameras": cams}

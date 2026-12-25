@@ -9,8 +9,8 @@ import webbrowser
 import cv2
 from aiohttp import WSCloseCode, web
 
-from . import calibrate, capture, config
-from .bench import Bench, change_settings, settings
+from . import calibrate, capture, config, roster
+from .bench import Bench, set_screen, change_settings, settings
 from .config import MPH, ROOT
 from .players import Invalid, Store
 from .tracking import ShotPipeline
@@ -19,7 +19,7 @@ from .tracking import ShotPipeline
 class Hub:
     def __init__(self, source):
         self.source, self.clients, self.loop = source, {}, None  # clients: {connection: which page it is}
-        self.showing = None  # "pattern" while the game screen shows the calibration pattern
+        self.showing = None  # "pattern" while the game screen shows the calibration pattern, "whole" when it fills the screen unbent
 
     def send(self, message):
         """Callable from any thread."""
@@ -197,6 +197,8 @@ def setup_routes(cfg, hub, tracking):
     def bench_ended():
         nonlocal resume
         hub.show(None)
+        if bench.task == "align" and bench.state == "done":
+            hub.send({"type": "screen", "screen": calibrate.screen(cfg)})
         if bench.state != "off" or not resume:  # finished, or nothing to go back to
             return
         resume = False
@@ -248,9 +250,13 @@ def setup_routes(cfg, hub, tracking):
 
         def go():
             borrow()
-            hub.show("pattern" if d.get("task") == "auto" and d.get("show") else None)
+            hub.show({"auto": "pattern", "align": "whole"}.get(d.get("task")) if d.get("show") else None)
             if d.get("task") is not None:
-                bench.start(d.get("camera"), d["task"])
+                try:
+                    bench.start(d.get("camera"), d["task"], d.get("size"))
+                except Invalid:
+                    hub.show(None)
+                    raise
         await slow(go)
         return web.json_response(state())
 
@@ -263,6 +269,12 @@ def setup_routes(cfg, hub, tracking):
     async def points(request):
         d = await body(request)
         await slow(bench.points, d.get("camera"), d.get("points"))
+        return web.json_response(state())
+
+    async def fit(request):
+        d = await body(request)
+        set_screen(cfg, d.get("quad"), d.get("size"))
+        hub.send({"type": "screen", "screen": calibrate.screen(cfg)})
         return web.json_response(state())
 
     async def source(request):
@@ -287,7 +299,7 @@ def setup_routes(cfg, hub, tracking):
         await asyncio.to_thread(tracking.stop)
 
     return [web.get("/api/setup", read), web.patch("/api/setup", change), web.post("/api/setup/find", find), web.post("/api/setup/camera", camera),
-            web.get("/api/setup/frame.jpg", frame), web.post("/api/setup/points", points), web.post("/api/setup/source", source)], stop
+            web.get("/api/setup/frame.jpg", frame), web.post("/api/setup/points", points), web.post("/api/setup/source", source), web.post("/api/setup/screen", fit)], stop
 
 
 def player_routes(store):
@@ -301,10 +313,20 @@ def player_routes(store):
         return web.json_response(store.players(source(request)))
 
     async def add(request):
-        return web.json_response(store.player(store.add((await body(request)).get("name")), "camera"))
+        d = await body(request)
+        if "roster" in d:
+            same = d.get("sameAs")
+            if same is not None and type(same) is not int:
+                raise Invalid("Bad player")
+            return web.json_response(store.player(store.join(d["roster"], same), "camera"))
+        return web.json_response(store.player(store.add(d.get("name")), "camera"))
 
-    async def rename(request):
-        store.rename(pid(request), (await body(request)).get("name"))
+    async def change(request):
+        d = await body(request)
+        if "look" in d:
+            store.set_look(pid(request), d["look"])
+        if "name" in d or "look" not in d:
+            store.rename(pid(request), d.get("name"))
         return web.json_response(store.player(pid(request), "camera"))
 
     async def remove(request):
@@ -322,18 +344,32 @@ def player_routes(store):
     async def rounds(request):
         return web.json_response(store.rounds(pid(request), source(request), request.query.get("mode", "")))
 
+    async def versus(request):
+        return web.json_response(store.versus(pid(request), int(request.match_info["other"]), source(request)))
+
     async def finished_round(request):
         d = await body(request)
         store.add_round(pid(request), d)
         return web.json_response(store.player(pid(request), d["source"]))
+
+    async def team(_):
+        return web.json_response(roster.load())
+
+    async def picture(request):
+        path = roster.FOLDER / f"{request.match_info['key']}.jpg"
+        if not path.exists():
+            raise web.HTTPNotFound
+        return web.FileResponse(path)
 
     async def export(_):
         return web.Response(text=store.export_csv(), content_type="text/csv",
                             headers={"Content-Disposition": "attachment; filename=snapshot-shots.csv"})
 
     one = r"/api/players/{id:\d+}"
-    return [web.get("/api/players", listing), web.post("/api/players", add), web.patch(one, rename), web.delete(one, remove),
-            web.post(one + "/shots", shot), web.get(one + "/shots", history), web.post(one + "/rounds", finished_round), web.get(one + "/rounds", rounds), web.get("/api/shots.csv", export)]
+    return [web.get("/api/players", listing), web.post("/api/players", add), web.patch(one, change), web.delete(one, remove),
+            web.post(one + "/shots", shot), web.get(one + "/shots", history), web.post(one + "/rounds", finished_round), web.get(one + "/rounds", rounds),
+            web.get(one + r"/versus/{other:\d+}", versus), web.get("/api/shots.csv", export),
+            web.get("/api/roster", team), web.get(r"/roster/{key:[a-z0-9-]+}.jpg", picture)]
 
 
 def make_app(cfg, hub, tracking, store):
@@ -350,7 +386,7 @@ def make_app(cfg, hub, tracking, store):
         v = config.venue_m(cfg)
         return web.json_response({"puckToTarp": v["puck_to_tarp"], "puckX": v["puck_x"], "viewHeight": v["view_height"],
                                   "imageWidth": v["image_width"], "imageHeight": v["image_height"],
-                                  "imageBottom": v["image_bottom"],
+                                  "imageBottom": v["image_bottom"], "screen": calibrate.screen(cfg),
                                   "displayLag": cfg.get("display_lag_ms", 60) / 1000})
 
     def png(draw):

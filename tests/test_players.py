@@ -168,3 +168,92 @@ def test_older_databases_gain_the_release_column(tmp_path):
     s = Store(db)
     shoot(s, p, "goal", mode="quick", release=0.5)
     assert [q["release"] for q in s.history(p, "camera")] == [None, 0.5]
+
+
+def play(store, winner, loser, score=(3, 1), **kw):
+    for me, other, won, goals, against in ((winner, loser, 1, *score), (loser, winner, 0, *score[::-1])):
+        store.add_round(me, {**SETUP, "mode": "match", "score": won, "goals": goals, "shots": 5, "opponent": other, "against": against, "game": "duel", **kw})
+
+
+def test_record_against_one_opponent(store):
+    a, b, c = (store.add(n) for n in ("Ann", "Ben", "Cam"))
+    play(store, a, b)
+    play(store, b, a, (4, 2))
+    play(store, a, c)
+    play(store, a, b, source="mouse")
+    games = store.versus(a, b, "camera")
+    assert [(g["won"], g["goals"], g["against"], g["game"]) for g in games] == [(True, 3, 1, "duel"), (False, 2, 4, "duel")]
+    assert [g["won"] for g in store.versus(b, a, "camera")] == [False, True]
+    assert store.player(a, "camera")["matches"] == 3
+
+
+def test_a_new_player_never_inherits_an_old_rivalry(store):
+    a, b = store.add("Ann"), store.add("Ben")
+    play(store, a, b)
+    store.remove(b)
+    new = store.add("Cam")  # sqlite may give out the same id again
+    assert store.versus(a, new, "camera") == []
+    assert store.player(a, "camera")["matches"] == 1
+
+
+@pytest.mark.parametrize("bad", [{"opponent": 1}, {"opponent": 99}, {"mode": "timed"}, {"game": "chess"}, {"against": None}])
+def test_bad_opponents_are_refused(store, bad):
+    a, b = store.add("Ann"), store.add("Ben")
+    with pytest.raises(Invalid):
+        store.add_round(a, {**SETUP, "mode": "match", "score": 1, "goals": 1, "shots": 5, "opponent": b, "against": 0, "game": "duel", **bad})
+
+
+def test_avatars(store):
+    p, look = store.add("Ann"), {"number": 29, "face": 1, "skin": 3, "visor": "gold"}
+    assert store.player(p, "camera")["look"] is None
+    store.set_look(p, {**look, "extra": "ignored"})
+    assert store.player(p, "camera")["look"] == look
+    for bad in ({"number": 100}, {"visor": "pink"}, {"skin": None}, {"face": 2}):
+        with pytest.raises(Invalid):
+            store.set_look(p, {**look, **bad})
+
+
+def test_older_databases_gain_the_new_columns(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    db = sqlite3.connect(path)
+    db.executescript("""CREATE TABLE players (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created TEXT NOT NULL);
+        INSERT INTO players VALUES (1, 'Ann', ''), (2, 'Ben', '');""")
+    db.close()
+    store = Store(path)
+    play(store, 1, 2)
+    assert len(store.versus(1, 2, "camera")) == 1 and store.player(1, "camera")["look"] is None
+    store.db.close()
+
+
+@pytest.fixture
+def team(tmp_path, monkeypatch):
+    import cv2
+    import numpy as np
+    from snapshot import roster
+    monkeypatch.setattr(roster, "FOLDER", tmp_path / "roster")
+    pictures = tmp_path / "pictures"
+    pictures.mkdir()
+    for name in ("ann-lee", "old-timer", "nobody"):
+        (pictures / f"{name}.png").write_bytes(cv2.imencode(".png", np.zeros((8, 8, 3), np.uint8))[1].tobytes())
+    site = [{"name": "Ann Lee", "number": 7}, {"name": "Ben Ray", "number": 4}, {"name": "Old Timer", "number": 11, "retired": True}, {"name": "Long Gone", "number": 1, "retired": True}]
+    assert roster.build(site, pictures)[1] == ["nobody"]
+    return roster
+
+
+def test_the_roster_is_active_players_and_anyone_pictured(team):
+    assert [(p["slug"], bool(p["picture"])) for p in team.load()] == [("ben-ray", False), ("ann-lee", True), ("old-timer", True)]
+
+
+def test_joining_from_the_roster(store, team):
+    a = store.join("ann-lee")
+    assert store.join("ann-lee") == a and store.player(a, "camera")["name"] == "Ann Lee"
+    ben = store.add("Ben")
+    shoot(store, ben, "goal")
+    assert store.join("ben-ray", ben) == ben  # the same person, so the records carry over
+    p = store.player(ben, "camera")
+    assert (p["name"], p["roster"], p["shots"]) == ("Ben Ray", "ben-ray", 1)
+    for key, same in (("nobody", None), (None, None), ("old-timer", a), ("old-timer", 99)):
+        with pytest.raises(Invalid):
+            store.join(key, same)
+    assert len(store.players("camera")) == 2

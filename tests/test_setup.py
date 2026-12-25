@@ -155,3 +155,47 @@ def test_other_web_sites_cannot_reach_it(rig):
             assert (await c.get("/api/setup", headers={"Host": "evil.example"})).status == 403
             assert (await c.post("/api/setup/find", data="{}", headers={"Content-Type": "text/plain"})).status == 415
     asyncio.run(main())
+
+
+def test_the_picture_goes_back_on_its_marks_after_the_projector_moves(rig):
+    import cv2
+    import numpy as np
+    cfg, cams = rig
+    marks = np.float32(config.image_corners_m(cfg))
+    moved = marks * [1.12, 1.10] + [0.04, -0.03] + np.float32([[0, 0.05], [0.03, -0.02], [0, 0], [-0.05, 0.02]])  # bigger, shifted and skewed
+
+    async def steps(call, ws, tracking):
+        ask = {"camera": "tarp", "task": "align", "show": True, "size": [1920, 1080]}
+        assert "calibrated first" in (await call("POST", "/camera", ask, 400))["error"]
+        cams.scene = "pattern"
+        await call("POST", "/camera", {"camera": "tarp", "task": "auto"})
+        before = (await until(call, lambda s: s["bench"]["state"] == "done"))["cameras"]
+        cams.scene = "projected"
+        cams.project(moved + [0.5, 0])  # too far over: the left marks are out of its light
+        await call("POST", "/camera", ask)
+        s = await until(call, lambda s: s["bench"]["message"])
+        assert "top-left or bottom-left" in s["bench"]["message"] and s["bench"]["state"] == "running" and s["screen"] is None
+        cams.project(moved)  # the player moves it while the camera is still looking
+        s = await until(call, lambda s: s["bench"]["state"] == "done")
+        screen = np.float32([[0, 0], [1, 0], [1, 1], [0, 1]])
+        lands = cv2.perspectiveTransform(np.float32(s["screen"]["quad"])[None], cv2.getPerspectiveTransform(screen, moved.astype(np.float32)))[0]
+        assert np.linalg.norm(lands - marks, axis=1).max() < 0.01, lands - marks
+        assert (await heard(ws, "screen"))["screen"] == s["screen"] and s["cameras"] == before
+        s = await call("PATCH", "", {"venue.image_width_ft": 7.5})
+        assert s["screen"] is None  # made for a picture of another size
+    drive(cfg, steps)
+
+
+def test_lining_up_by_hand(rig):
+    cfg, _ = rig
+
+    async def steps(call, ws, tracking):
+        good = {"quad": [[0.1, 0.1], [0.9, 0.05], [0.95, 0.9], [0.05, 0.95]], "size": [1920, 1080]}
+        assert (await call("POST", "/screen", good))["screen"] == good
+        q = good["quad"]
+        for bad in ([q[0], q[2], q[1], q[3]], [q[1], q[0], q[3], q[2]], [[1.2, 0], *q[1:]], "no", [[0.1, 0.1]] * 4):
+            await call("POST", "/screen", {**good, "quad": bad}, 400)
+        await call("POST", "/screen", {**good, "size": [0, 5]}, 400)
+        assert (await call("GET", ""))["screen"] == good
+        assert (await call("POST", "/screen", {"quad": None}))["screen"] is None
+    drive(cfg, steps)

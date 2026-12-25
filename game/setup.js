@@ -1,5 +1,6 @@
 // The setup screen: room, cameras, lens, calibration, brightness, clicker and a test, one step at a time.
 import { command, KEYS } from './clicker.js';
+import { lay } from './screen.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, set = {}, ...kids) => { const { on, ...rest } = set, e = Object.assign(document.createElement(tag), rest); for (const k in on || {}) e.addEventListener(k, on[k]); e.append(...kids.filter((k) => k !== null)); return e; };
@@ -122,14 +123,16 @@ function calibrate(page) {
       act('Show the pattern on the game screen', async () => { if (!state.games) throw new Error('The game isn\'t open. Open it on the projector, full screen, then try again.'); await auto(true); }, note, 'main'),
       act('Show it on this screen', async () => { openFull(); try { await auto(false); } catch (e) { closeFull(); throw e; } }, note)),
     el('p', { textContent: 'Can\'t take the filter off? Tape the four corners of the picture so the camera can see them, and mark them by hand.' }),
-    el('div', { className: 'row' }, ...inUse().map((c) => act(c === 'tarp' ? 'Mark the corners by hand' : 'Mark the side camera\'s four points', () => byHand(c), note))), text, hand, view, note);
+    el('div', { className: 'row' }, ...inUse().map((c) => act(c === 'tarp' ? 'Mark the corners by hand' : 'Mark the side camera\'s four points', () => byHand(c), note))),
+    el('p', { textContent: 'When this is done, put tape on the tarp at the picture\'s four corners and leave it there. If only the projector moves, you don\'t need this page: press L in the game and put the picture back on the tape.' }), text, hand, view, note);
   if (state.cameras.tarp.calibrated === 'stale') { note.className = 'note bad'; note.textContent = 'The picture size or lens has changed since the last calibration. Calibrate again.'; }
 }
 /** The pattern over this whole screen, for when the projector mirrors it. */
 function openFull() {
-  const v = state.venue, a = v.image_width_ft / v.image_height_ft, img = $('full').firstElementChild; img.style.width = `min(100vw, ${a * 100}vh)`; img.style.height = `min(100vh, ${100 / a}vw)`;
-  $('fulltext').textContent = 'Click to cancel'; $('full').hidden = false; document.documentElement.requestFullscreen?.().catch(() => {});
+  $('fulltext').textContent = 'Click to cancel'; $('full').hidden = false; layFull(); document.documentElement.requestFullscreen?.().catch(() => {});
 }
+const layFull = () => { if (!$('full').hidden) lay($('full').firstElementChild, state.venue.image_width_ft / state.venue.image_height_ft, state.screen); };
+addEventListener('resize', layFull);
 function closeFull() { if ($('full').hidden) return; $('full').hidden = true; if (document.fullscreenElement) document.exitFullscreen(); }
 $('full').addEventListener('click', () => { closeFull(); camera('tarp', null).catch(() => {}); });
 
