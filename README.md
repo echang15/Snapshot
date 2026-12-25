@@ -17,8 +17,16 @@ The arena needs a computer with a real graphics card. On a slow one the picture 
     python -m snapshot synthetic    # simulated camera footage through the real tracker
     python -m snapshot setup        # set up the room and cameras, step by step
 
-Move the mouse to the top edge for the menu. Keys: `P` players, `N` next player, `1` free shoot, `2` 60 seconds,
-`3` shootout, `4` rush, `5` targets, `6` quick release, `7` match, `8` practice plan, `H` my shots, `S`/`A` next/previous shooting spot, `Space` start a rush early, `G` difficulty, `B` picture, `C` setup, `Esc` menu, `M` mute, `-`/`+` volume, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
+Press `Esc` for the menu, or move the mouse to the top edge for the things you change most. Every item shows its key:
+
+| Group | Keys |
+|---|---|
+| Play | `1` free shoot, `2` 60 seconds, `3` shootout, `4` rush, `7` match |
+| Practice | `5` targets, `6` quick release, `8` weekly plan, `H` my shots |
+| Player | `N` next player, `P` players and records, `S`/`A` next/previous shooting spot, `G` difficulty |
+| Settings | `M` mute, `-`/`+` volume, `B` picture, `F` full screen, `C` cameras and setup, `E` export every shot as CSV, `R` clear this session's stats |
+
+`Space` gets on with it: starts a rush early, skips a replay or plays again.
 
 ## Shooting spots and modes
 
@@ -73,7 +81,7 @@ Plug it in and click the game window once.
 | Back | Open the menu | Choose |
 | Black screen, or Play | Open the menu | Close it |
 
-Setup has a page that shows what each button does.
+In the main menu, choose a group first, then an item in it. Setup has a page that shows what each button does.
 
 ## Difficulty
 

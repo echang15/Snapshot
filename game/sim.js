@@ -2,7 +2,7 @@
 // unit-tested. Metres and seconds. Origin: floor at the centre of the tarp.
 // +x = shooter's right, +y = up, +z = from the tarp toward the shooter.
 
-import { skeleton } from './rig.js';
+import { skeleton, SHOULDER, REACH } from './rig.js';
 
 export const FT = 0.3048;
 export const MPH = 0.44704;
@@ -168,26 +168,27 @@ export function makeShot(place, x, y, speed) {
 
 // Poses are 2D joints (x right, y up) in the goalie's plane, relative to his centre.
 // He catches with his left hand, which is on the shooter's right.
+// Sized as a 6 ft 1 in goalie crouched in his stance: about 1.4 m to the top of the mask, his pads reaching mid-thigh.
 const READY = {
-  head: [0, 1.17], neck: [0, 0.97], hip: [0, 0.68],
+  head: [0, 1.235], neck: [0, 1.05], hip: [0, 0.74],
   lPadTop: [-0.19, 0.70], lPadToe: [-0.31, 0.13],
   rPadTop: [0.19, 0.70], rPadToe: [0.31, 0.13],
-  blocker: [-0.50, 0.68], glove: [0.52, 0.74],
+  blocker: [-0.51, 0.70], glove: [0.54, 0.78],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
 const BUTTERFLY = {
-  head: [0, 0.98], neck: [0, 0.78], hip: [0, 0.48],
+  head: [0, 1.08], neck: [0, 0.87], hip: [0, 0.52],
   lPadTop: [-0.10, 0.17], lPadToe: [-0.68, 0.14],
   rPadTop: [0.10, 0.17], rPadToe: [0.68, 0.14],
-  blocker: [-0.50, 0.52], glove: [0.52, 0.58],
+  blocker: [-0.51, 0.54], glove: [0.54, 0.62],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
 // Other ways to go down, as changes to the butterfly for a puck on his left (the shooter's right).
 // kick: that leg shoots out along the ice. half: only that knee drops, so he can push off the other leg.
 const DOWN = {
   butterfly: {},
-  kick: { rPadTop: [0.15, 0.18], rPadToe: [0.80, 0.17], lPadTop: [-0.08, 0.18], lPadToe: [-0.64, 0.13], hip: [-0.02, 0.50], neck: [0.03, 0.80], head: [0.06, 0.99] },
-  half: { rPadTop: [0.12, 0.18], rPadToe: [0.70, 0.14], lPadTop: [-0.15, 0.52], lPadToe: [-0.25, 0.13], hip: [0, 0.55], neck: [0.03, 0.85], head: [0.05, 1.05] },
+  kick: { rPadTop: [0.15, 0.18], rPadToe: [0.80, 0.17], lPadTop: [-0.08, 0.18], lPadToe: [-0.64, 0.13], hip: [-0.02, 0.53], neck: [0.03, 0.88], head: [0.06, 1.08] },
+  half: { rPadTop: [0.12, 0.18], rPadToe: [0.70, 0.14], lPadTop: [-0.15, 0.52], lPadToe: [-0.25, 0.13], hip: [0, 0.60], neck: [0.03, 0.95], head: [0.05, 1.155] },
 };
 const flip = { rPadTop: 'lPadTop', rPadToe: 'lPadToe', lPadTop: 'rPadTop', lPadToe: 'rPadToe' };
 /** Where he ends up when he drops in a given style toward side s (1: shooter's right). */
@@ -244,10 +245,10 @@ export function settleTime(outcome, plan) {
   return outcome.part ? outcome.t + 0.06 : Math.max(outcome.t, plan.react) + 0.3;
 }
 
-/** The nearest point to p that the hand can get to: 0.60 m from the shoulder, the arm length in rig.js. */
+/** The nearest point to p that the hand can get to: as far as his arm is long. */
 function withinReach(hand, pose, p) {
-  const shoulder = [pose.neck[0] + (hand === 'glove' ? 0.205 : -0.205), pose.neck[1] - 0.06], d = Math.hypot(p[0] - shoulder[0], p[1] - shoulder[1]);
-  return d > 0.60 ? mix2(shoulder, p, 0.60 / d) : p;
+  const shoulder = [pose.neck[0] + (hand === 'glove' ? SHOULDER : -SHOULDER), pose.neck[1] - 0.06], d = Math.hypot(p[0] - shoulder[0], p[1] - shoulder[1]);
+  return d > REACH ? mix2(shoulder, p, REACH / d) : p;
 }
 
 /** His pose t seconds after release. pose.x is relative to the layout's goalieX. */
@@ -318,7 +319,7 @@ export function bodyParts(pose) {
     ['body', [nx, ny - 0.11], [pose.hip[0], pose.hip[1] + 0.02], s.torso],
     ['body', [pose.hip[0] - 0.12, pose.hip[1]], [pose.hip[0] + 0.12, pose.hip[1]], s.hips],
     ...[k.left, k.right].map(({ hip, knee }) => ['body', hip, knee, s.thigh]),
-    ['body', [nx - 0.17, ny - 0.065], [nx + 0.17, ny - 0.065], s.shoulder],
+    ['body', [nx - 0.19, ny - 0.065], [nx + 0.19, ny - 0.065], s.shoulder],
     ['arm', k.blocker.shoulder, k.blocker.elbow, s.arm], ['arm', k.blocker.elbow, k.blocker.wrist, s.arm],
     ['arm', k.glove.shoulder, k.glove.elbow, s.arm], ['arm', k.glove.elbow, k.glove.wrist, s.arm],
   ];

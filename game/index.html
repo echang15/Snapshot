@@ -96,28 +96,19 @@
     <ol id="plansteps"></ol><p id="planbeat"></p><div id="planpast"></div>
     <div class="row"><button id="startplan" class="gold">Start</button></div>
   </section>
-  <section id="go" hidden aria-label="Menu"><h1 id="gotitle"></h1><div id="gobuttons"></div><p>Clicker: Next &#9654; moves, &#9664; Back chooses</p></section>
+  <section id="go" hidden aria-label="Menu">
+    <header><h1 id="gotitle"></h1><div class="row" id="gotop"></div></header>
+    <div id="groups"></div>
+    <p>Clicker: Next &#9654; moves, &#9664; Back chooses. Pick a group, then what you want in it.</p>
+  </section>
   <img id="pattern" hidden src="data:," alt="Calibration markers">
   <nav id="menu">
-    <button data-act="players"><b>P</b> Players</button>
+    <button data-act="menu"><b>Esc</b> Menu</button>
     <button data-act="next"><b>N</b> Next player</button>
-    <button data-act="free"><b>1</b> Free</button>
-    <button data-act="timed"><b>2</b> 60 seconds</button>
-    <button data-act="shootout"><b>3</b> Shootout</button>
-    <button data-act="rush"><b>4</b> Rush</button>
-    <button data-act="target"><b>5</b> Targets</button>
-    <button data-act="quick"><b>6</b> Quick release</button>
-    <button data-act="match"><b>7</b> Match</button>
-    <button data-act="plan"><b>8</b> Practice</button>
-    <button data-act="report"><b>H</b> My shots</button>
     <button data-act="spot"><b>S</b> <span id="spot"></span></button>
     <button data-act="level"><b>G</b> <span id="level"></span></button>
-    <button data-act="picture"><b>B</b> Picture</button>
     <button data-act="mute"><b>M</b> <span id="sound"></span></button>
-    <button data-act="setup"><b>C</b> Setup</button>
     <button data-act="full"><b>F</b> Full screen</button>
-    <button data-act="export"><b>E</b> Export</button>
-    <button data-act="reset"><b>R</b> Clear</button>
   </nav>
 </main>
 <script type="module" src="main.js"></script>

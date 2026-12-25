@@ -1,11 +1,12 @@
 // The goalie's 3D skeleton for a 2D pose from sim.js. Used by the game and by
 // tools/build_goalie.py, so the model is built in the same pose it is animated from.
-const UPPER = 0.31, FORE = 0.30;
+const UPPER = 0.34, FORE = 0.31;
+export const SHOULDER = 0.225, REACH = 0.64; // half the width between his shoulders; shoulder to hand, m
 
 export function skeleton(pose) {
   const neck = [pose.neck[0], pose.neck[1], 0.0], hip = [pose.hip[0], pose.hip[1], -0.13];
   const arm = (hand, s) => {
-    const sh = [neck[0] + s * 0.205, pose.neck[1] - 0.06, -0.035], h = [pose[hand][0], pose[hand][1], 0.05];
+    const sh = [neck[0] + s * SHOULDER, pose.neck[1] - 0.06, -0.035], h = [pose[hand][0], pose[hand][1], 0.05];
     const d = h.map((v, i) => v - sh[i]), len = Math.hypot(...d), reach = Math.min(len, (UPPER + FORE) * 0.995);
     const wrist = sh.map((v, i) => v + d[i] / len * reach);
     // Elbow: out to the side, a little down and back, at the distance the arm bones allow.

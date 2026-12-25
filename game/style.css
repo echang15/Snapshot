@@ -110,7 +110,11 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 :is(#matchup, #planner, #go) button.gold, :is(#games, #lineup) button[aria-pressed=true] { background: #feb81c; color: #1c1206; font-weight: 700; } #startmatch:disabled { opacity: .45; cursor: default; }
 #plansteps { padding-left: 1.3em; } #plansteps li { padding: .3em 0; } #plansteps b { font-size: 1.2em; } #planbeat { font-size: 1.2em; font-weight: 700; }
 #planpast { display: flex; gap: 1.6em; color: #bfe0cd; } #planpast b { display: block; color: #f3f6f8; font-size: 1.3em; line-height: 1.1; }
-#gobuttons { display: grid; grid-template-columns: 1fr 1fr; gap: .45em; margin-top: .6em; } #gobuttons button { text-align: left; font-size: 1.15em; padding: .4em .8em; } :is(#matchup, #planner, #go) button:focus-visible { outline: calc(.35 * var(--u)) solid #fff; outline-offset: calc(-.1 * var(--u)); }
+#go { left: 9%; right: 9%; top: 12%; } #gotop button { font-size: 1.1em; padding: .4em .9em; }
+#groups { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1em; align-items: start; } #groups .items { display: grid; gap: .35em; margin-top: .4em; }
+#go #groups button { width: 100%; text-align: left; } #go .items button { display: flex; justify-content: space-between; align-items: center; gap: .5em; padding: .42em .7em; line-height: 1.15; } #go button:disabled { opacity: .35; cursor: default; }
+#go .group { background: none; border-bottom: calc(.2 * var(--u)) solid #feb81c; border-radius: 0; padding: .1em .1em .15em; font-size: 1.15em; font-weight: 800; font-style: italic; text-transform: uppercase; } #go [aria-current] { box-shadow: inset calc(.35 * var(--u)) 0 #feb81c; }
+#go kbd { font: inherit; font-size: .8em; color: #ffd062; margin-left: .5em; } :is(#matchup, #planner, #go) button:focus-visible { outline: calc(.35 * var(--u)) solid #fff; outline-offset: calc(-.1 * var(--u)); }
 :is(#matchup, #planner, #go, #light, #pattern, #versus, dl *)[hidden] { display: none; }
 #versus div { display: grid; grid-template-columns: 1fr auto; gap: 0 .5em; padding: .3em .35em; border-bottom: 1px solid rgb(255 255 255 / .12); } #versus b { overflow-wrap: anywhere; line-height: 1.1; } #versus .on { background: rgb(254 184 28 / .22); } #versus .out { opacity: .45; }
 #versus small { grid-column: 1 / -1; letter-spacing: .12em; color: #bfe0cd; } #right.vs > :not(#versus) { display: none; }

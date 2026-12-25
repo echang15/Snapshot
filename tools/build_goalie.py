@@ -710,10 +710,10 @@ def hang(name, body, gone, held, lo, hi):
 def jersey():
     neck, hip = np.array(RIG["neck"]), np.array(RIG["hip"])
     arms = [(RIG[h], s) for h, s in (("blocker", -1), ("glove", 1))]
-    mid = (neck + hip) / 2
+    mid, HEM = (neck + hip) / 2, 0.215
 
     def body(p, grow=0.0):
-        d = join(ball(p, mid + [0, 0.075, 0.015], (0.185, 0.17, 0.125)), ball(p, mid + [0, -0.110, -0.065], (0.282, 0.20, 0.155)), 0.06)
+        d = join(ball(p, mid + [0, 0.085, 0.015], (0.205, 0.195, 0.130)), ball(p, mid + [0, -0.125, -0.060], (0.272, 0.23, 0.155)), 0.06)
         for a, s in arms:
             d = join(d, ball(p, np.array(a["shoulder"]) + [s * 0.0, 0.012, 0.005], (0.092, 0.080, 0.090)), 0.05)
             d = join(d, tube(p, a["shoulder"], a["elbow"], 0.070, 0.062), 0.03)
@@ -721,16 +721,16 @@ def jersey():
             d = join(d, tube(p, e, e + (w - e) * 0.80, 0.060, 0.050), 0.02)
         return join(d, tube(p, neck - [0, 0.03, 0.02], neck + [0, 0.10, 0.02], 0.062), 0.04) - grow
 
-    lo, hi = (-0.70, 0.36, -0.42), (0.74, 1.12, 0.26)
+    lo, hi = (-0.74, 0.44, -0.42), (0.78, 1.27, 0.26)
     def gone(p):
-        out = (p[:, 1] < mid[1] - 0.185) | ((p[:, 1] > neck[1] + 0.052 + 0.10 * (-p[:, 2])) & (np.abs(p[:, 0]) < 0.115))
+        out = (p[:, 1] < mid[1] - HEM) | ((p[:, 1] > neck[1] + 0.052 + 0.10 * (-p[:, 2])) & (np.abs(p[:, 0]) < 0.17))
         for a, s in arms:
             e, w = np.array(a["elbow"]), np.array(a["wrist"])
             out |= ((p - e) @ (w - e) / ((w - e) @ (w - e)) > 0.76) & (np.linalg.norm(p - w, axis=1) < 0.17)
         return out
 
     def held(p):
-        out = np.clip(1 - (neck[1] + 0.05 - p[:, 1]) / 0.03, 0, 1) * (np.abs(p[:, 0]) < 0.14)
+        out = np.clip(1 - (neck[1] + 0.05 - p[:, 1]) / 0.03, 0, 1) * (np.abs(p[:, 0]) < 0.17)
         for a, s in arms:  # the cuffs tuck into the gloves
             e, w = np.array(a["elbow"]), np.array(a["wrist"])
             u = (p - e) @ (w - e) / ((w - e) @ (w - e))
@@ -738,8 +738,8 @@ def jersey():
         return out
 
     cloth = hang("jersey", body, gone, held, lo, hi)
-    c = Sheet(-0.75, 0.75, 0.36, 1.14, 3072, GREEN, 0.80)
-    hem = mid[1] - 0.185
+    c = Sheet(-0.79, 0.79, 0.44, 1.29, 3072, GREEN, 0.80)
+    hem = mid[1] - HEM
     curve = c.Y - 0.25 * c.X ** 2 - hem  # the stripes round the hem dip in the middle
     trunk = np.abs(c.X) < 0.32
     for lo_, hi_, col in ((-1, 0.030, BLACK), (0.030, 0.056, WHITE), (0.056, 0.082, GOLD), (0.082, 0.120, BLACK)):
@@ -759,7 +759,7 @@ def jersey():
         for u, h, col in ((0.075, 0.034, BLACK), (0.109, 0.022, GOLD), (0.131, 0.030, WHITE)):
             o = el + d * u
             c.fill([o - q, o + q, o + q + d * h, o - q + d * h], col, 0.3)
-    c.decal((0.008, mid[1] + 0.028), 0.265, 0.9)
+    c.decal((0.008, mid[1] + 0.040), 0.275, 0.9)
     c.scan("waffle_pique_cotton", 0.14, 0.8)
     c.color *= (1 + 0.035 * noise(c.shape, 0.06 * c.k, 3))[..., None]
 
@@ -1095,7 +1095,7 @@ def skin(ob, p, arms, neck, hip):
         inside = np.clip((p[:, 0] * s - abs(sh[0]) + 0.045) / 0.115, 0, 1)  # blends across the shoulder seam
         arm = inside * inside * (3 - 2 * inside) * (p[:, 0] * s > 0)
         # Which side of the elbow: compare the projections onto each bone.
-        k = np.clip(0.5 + ((u1 - 1) * 0.31 + u2 * 0.30) / 0.10, 0, 1)
+        k = np.clip(0.5 + ((u1 - 1) * 0.34 + u2 * 0.31) / 0.10, 0, 1)
         fore = k * k * (3 - 2 * k)
         weights["upper" + side], weights["fore" + side] = arm * (1 - fore), arm * fore
         arm_total += arm

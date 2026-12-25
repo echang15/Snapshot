@@ -18,7 +18,7 @@ export function react(pose, kind, t) {
   const rise = (to) => { // gets back to his feet
     const u = smooth((t - 0.7) / 0.8) * to; if (!pose.butterfly) return;
     for (const [k, x, y] of [['lPadTop', -0.19, 0.70], ['lPadToe', -0.31, 0.13], ['rPadTop', 0.19, 0.70], ['rPadToe', 0.31, 0.13]]) p[k] = [pose[k][0] + (x - pose[k][0]) * u, pose[k][1] + (y - pose[k][1]) * u];
-    for (const [k, y] of [['hip', 0.68], ['neck', 0.97], ['head', 1.17]]) p[k] = [p[k][0], p[k][1] + (y - pose[k][1]) * u];
+    for (const [k, y] of [['hip', 0.74], ['neck', 1.05], ['head', 1.235]]) p[k] = [p[k][0], p[k][1] + (y - pose[k][1]) * u];
     for (const k of ['butterfly', 'downL', 'downR']) p[k] = pose[k] * (1 - u);
   };
   if (kind === 'slump') { p.nod = 0.55 * w; add('head', 0, -0.035); add('neck', 0, -0.03); add('glove', -0.05, -0.12); add('blocker', 0.04, -0.06); }

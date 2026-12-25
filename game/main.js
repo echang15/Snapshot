@@ -12,7 +12,7 @@ import { reaction, react, Habits } from './moves.js';
 import { ZONES, TARGET, summarize, nextTarget, judge, describe, releasePoints } from './feedback.js';
 import { Match, GAMES } from './match.js';
 import { makePlan, progress, PLAN_SHOTS } from './plans.js';
-import { command, steer } from './clicker.js';
+import { arrows, command, steer, steerGroups } from './clicker.js';
 
 const $ = (id) => document.getElementById(id);
 const venue = await fetch('/api/venue').then((r) => r.json());
@@ -417,6 +417,7 @@ const changeSound = (to) => { Object.assign(settings, to); store('settings', set
 const changeVolume = (by) => { changeSound({ muted: false, volume: Math.min(1, Math.max(0.2, Math.round((settings.volume + by) * 5) / 5)) }); play('beep'); };
 applySound();
 const actions = {
+  menu: () => openGo(),
   mute: () => changeSound({ muted: !settings.muted }), louder: () => changeVolume(0.2), quieter: () => changeVolume(-0.2),
   players: () => { if (!midRound()) players.open(); },
   next: () => { if (!midRound()) players.next(); },
@@ -440,31 +441,44 @@ const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 
 addEventListener('keydown', (e) => { unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const id = openPanel(), key = e.key.toLowerCase(), typing = e.target.tagName === 'INPUT' && e.target.type !== 'range', cmd = command(e);
   if (cmd && !(typing && key === '.')) { e.preventDefault(); return clicker(cmd); }
+  if (id === 'go' && !typing) { // the menu shows each key, so they work from it too
+    if (arrows($(id), key)) return e.preventDefault();
+    const b = $(id).querySelector(`[data-id="${keys[key]}"]`); if (b && key !== ' ') { e.preventDefault(); if (!b.disabled) b.click(); return; }
+  }
   if (id) { if (key === 'escape' || (key === PANELS[id] && !typing)) closePanel(id); return; }
   if (key === 'escape') return openGo();
   const a = keys[key]; if (a) { e.preventDefault(); actions[a](); } });
 /** A press on the presentation clicker. */
 function clicker(cmd) {
   const id = openPanel(); $('stage').classList.remove('menu');
-  if (id) return cmd === 'menu' ? closePanel(id) : steer($(id), cmd);
+  if (id) return cmd === 'menu' ? closePanel(id) : id === 'go' ? steerGroups($(id), cmd) : steer($(id), cmd);
   if (cmd === 'next' && (round || replay)) actions.go(); else openGo();
 }
 function again() { if (match) startMatch(match.game, match.people.map((p) => p.id)); else if (mode === 'plan') openPlanner(); else setMode(mode); }
 
-// ---- The clicker's menu
-function openGo() {
-  const done = (f) => () => { closePanel('go'); f(); }, stay = (f) => () => { f(); fill(); };
-  const item = (text, run) => [text, run];
-  const fill = () => {
-    const at = [...$('gobuttons').children].indexOf(document.activeElement), sound = item($('sound').textContent, stay(actions.mute));
-    $('gotitle').textContent = players.current?.name ?? 'Guest';
-    const list = midRound() ? [item('Keep playing', done(() => {})), item('End this game', done(() => setMode('free'))), sound] : [
-      ...(round ? [item('Play again', done(again))] : []), item('Free shoot', done(actions.free)), item('60 seconds', done(actions.timed)), item('Shootout', done(actions.shootout)), item('Rush', done(actions.rush)), item('Targets', done(actions.target)), item('Quick release', done(actions.quick)),
-      item('Match', done(actions.match)), item('Practice plan', done(actions.plan)), ...(players.list.length ? [item('Next player', stay(() => { if (round) setMode('free'); players.next(); }))] : []), item(`From: ${SPOTS[settings.spot].label}`, stay(actions.spot)), item(`Goalie: ${level().label}`, done(actions.level)), item('My shots', done(actions.report)), sound, item('Close', done(() => {}))];
-    $('gobuttons').replaceChildren(...list.map(([text, run]) => { const b = document.createElement('button'); b.textContent = text; b.addEventListener('click', run); return b; }));
-    $('gobuttons').children[Math.max(0, at)]?.focus({ focusVisible: true });
-  };
-  $('go').hidden = false; fill();
+// ---- The menu: [action, name] in groups. An action's key comes from `keys`. STAYS: leave the menu open afterwards.
+const MENU = {
+  Play: [['free', 'Free shoot'], ['timed', '60 seconds'], ['shootout', 'Shootout'], ['rush', 'Rush'], ['match', 'Match']],
+  Practice: [['target', 'Targets'], ['quick', 'Quick release'], ['plan', 'Weekly plan'], ['report', 'My shots']],
+  Player: [['next', 'Next player'], ['players', 'Players and records'], ['spot', () => `From: ${SPOTS[settings.spot].label}`], ['level', () => `Goalie: ${level().label}`]],
+  Settings: [['mute', () => $('sound').textContent], ['picture', 'Picture'], ['full', 'Full screen'], ['setup', 'Cameras and setup'], ['export', 'Export shots'], ['reset', 'Clear session stats']],
+};
+const STAYS = ['next', 'spot', 'mute', 'full'];
+function openGo() { $('go').hidden = false; drawGo(); $('gotop').firstElementChild.focus({ focusVisible: true }); }
+function drawGo(focus) {
+  const button = (id, text, run, cls = '') => { const b = document.createElement('button'), k = Object.keys(keys).find((q) => keys[q] === id); b.dataset.id = id; b.className = cls; b.textContent = text; if (k) { const key = document.createElement('kbd'); key.textContent = k.toUpperCase(); b.append(key); } b.addEventListener('click', run); return b; };
+  const then = (f) => () => { closePanel('go'); f(); }, busy = midRound();
+  $('gotitle').textContent = players.current?.name ?? 'Guest';
+  $('gotop').replaceChildren(...(busy ? [button('keep', 'Keep playing', then(() => {}), 'gold'), button('end', 'End this game', then(() => setMode('free')))] : [...(round ? [button('again', 'Play again', then(again), 'gold')] : []), button('close', round ? 'Close' : 'Back to shooting', then(() => {}))]));
+  $('groups').replaceChildren(...Object.entries(MENU).map(([title, items]) => {
+    const group = document.createElement('section'), head = button(title, title, () => group.querySelector('.items button:not(:disabled)')?.focus({ focusVisible: true }), 'group'), list = document.createElement('div'); list.className = 'items';
+    list.append(...items.map(([id, name]) => {
+      const b = button(id, typeof name === 'function' ? name() : name, STAYS.includes(id) ? () => { if (id === 'next' && round) setMode('free'); actions[id](); if (!$('go').hidden && !players.isOpen) drawGo(id); else closePanel('go'); } : then(actions[id]));
+      b.disabled = busy && !['mute', 'full', 'picture'].includes(id); if (id === mode) b.setAttribute('aria-current', 'true'); return b;
+    }));
+    head.disabled = !list.querySelector('button:not(:disabled)'); group.append(head, list); return group;
+  }));
+  if (focus) $('groups').querySelector(`[data-id="${focus}"]`).focus({ focusVisible: true });
 }
 
 // ---- Match and practice panels
