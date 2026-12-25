@@ -1,0 +1,85 @@
+// What a player's shots say about them: how they do in each part of the net, and where to work.
+// No drawing in here, so it can be unit-tested. x, y: metres in the net's opening, as in sim.js.
+import { NET } from './sim.js';
+
+// He catches with his left hand, so his glove is on the shooter's right.
+export const ZONES = {
+  highBlocker: { label: 'High blocker side', x: -0.62, y: 0.93 }, highGlove: { label: 'High glove side', x: 0.62, y: 0.93 },
+  lowBlocker: { label: 'Low blocker side', x: -0.62, y: 0.25 }, five: { label: 'Five-hole', x: 0, y: 0.25 }, lowGlove: { label: 'Low glove side', x: 0.62, y: 0.25 },
+};
+export const TARGET = { r: 0.27, shots: 10 };
+const ENOUGH = 5; // shots before a zone is judged
+
+export function zoneOf(x, y) {
+  if (Math.abs(x) < 0.3 && y < NET.h / 2) return 'five';
+  return (y >= NET.h / 2 ? 'high' : 'low') + (x < 0 ? 'Blocker' : 'Glove');
+}
+
+export function summarize(shots) {
+  const zones = Object.fromEntries(Object.keys(ZONES).map((k) => [k, { goals: 0, shots: 0, parts: {} }]));
+  const all = { shots: shots.length, goals: 0, onNet: 0, high: 0, wide: 0, posts: 0, blocked: 0 };
+  for (const s of shots) {
+    if (s.result === 'goal' || s.result === 'save') {
+      const z = zones[zoneOf(s.x, s.y)]; z.shots++; all.onNet++;
+      if (s.result === 'goal') { z.goals++; all.goals++; } else z.parts[s.part] = (z.parts[s.part] || 0) + 1;
+    } else if (s.result === 'post') all.posts++;
+    else if (s.part === 'traffic') all.blocked++;
+    else if (s.y > NET.h) all.high++; else all.wide++;
+  }
+  const mph = shots.map((s) => s.mph).filter(Boolean);
+  all.average = mph.length ? mph.reduce((a, b) => a + b) / mph.length : null; all.hardest = mph.length ? Math.max(...mph) : null;
+  const judged = Object.keys(zones).filter((k) => zones[k].shots >= ENOUGH).sort((a, b) => zones[b].goals / zones[b].shots - zones[a].goals / zones[a].shots);
+  const best = judged[0] ?? null, worst = judged.length > 1 ? judged.at(-1) : null;
+  return { zones, all, best, worst: worst && zones[worst].goals / zones[worst].shots < zones[best].goals / zones[best].shots ? worst : null };
+}
+
+const STOPPED = { glove: 'his glove', blocker: 'his blocker', pads: 'his pads', stick: 'his stick', skate: 'his skate', mask: 'his mask', body: 'his body', arm: 'his arms' };
+const tally = (z) => `${z.goals} goal${z.goals === 1 ? '' : 's'} on ${z.shots}`;
+
+/** Plain-language advice, most useful first. */
+export function advice({ zones, all, best, worst }) {
+  if (all.shots < ENOUGH) return ['Take a few more shots to see where you score and where you get stopped.'];
+  const out = [], missed = all.high + all.wide;
+  if (worst) {
+    const z = zones[worst], [part, n] = Object.entries(z.parts).sort((a, b) => b[1] - a[1])[0] || [];
+    out.push(`Work on: ${ZONES[worst].label.toLowerCase()}, ${tally(z)}.${n > 1 && STOPPED[part] ? ` Mostly stopped by ${STOPPED[part]}.` : ''}`);
+  }
+  if (best && zones[best].goals) out.push(`Best spot: ${ZONES[best].label.toLowerCase()}, ${tally(zones[best])}.`);
+  if (missed >= 3 && missed / all.shots > 0.2) out.push(`${Math.round(missed / all.shots * 100)}% miss the net${all.high > all.wide * 1.5 ? ', mostly high' : all.wide > all.high * 1.5 ? ', mostly wide' : ''}.`);
+  const untried = Object.keys(zones).filter((k) => !zones[k].shots);
+  if (all.shots >= 20 && untried.length) out.push(`Not tried yet: ${untried.map((k) => ZONES[k].label.toLowerCase()).join(', ')}.`);
+  return out.length ? out : ['Your goals are spread evenly. Try targets (5) to sharpen your aim.'];
+}
+
+/** One entry per day with shots, oldest first. */
+export function byDay(shots, days = 10) {
+  const out = new Map();
+  for (const s of shots) { const d = new Date(s.time).toLocaleDateString('en-CA'); out.set(d, [...(out.get(d) || []), s]); }
+  return [...out].slice(-days).map(([day, list]) => { const { all } = summarize(list); return { day, shots: all.shots, goals: all.goals, onNet: all.onNet, average: all.average, hardest: all.hardest }; });
+}
+
+/** The next target: never the same twice in a row, and more often where you score less. */
+export function nextTarget({ zones }, last, rng = Math.random) {
+  const list = Object.keys(ZONES).filter((k) => k !== last).map((k) => [k, zones[k].shots >= ENOUGH ? 1 + 2 * (1 - zones[k].goals / zones[k].shots) : 1.5]);
+  let r = rng() * list.reduce((t, [, w]) => t + w, 0);
+  for (const [k, w] of list) if ((r -= w) < 0) return k;
+  return list.at(-1)[0];
+}
+
+/** How a shot at (x, y) did against a target. */
+export function judge(zone, x, y) {
+  const { x: tx, y: ty } = ZONES[zone], dx = x - tx, dy = y - ty, hit = Math.hypot(dx, dy) <= TARGET.r, inches = (v) => Math.round(Math.abs(v) / 0.0254);
+  const off = [inches(dy) >= 2 && `${inches(dy)} in ${dy > 0 ? 'high' : 'low'}`, inches(dx) >= 2 && `${inches(dx)} in ${dx > 0 ? 'right' : 'left'}`].filter(Boolean);
+  return { hit, text: hit ? 'On target' : `${off.join(', ')} of the target` };
+}
+
+/** Where a shot went, in words. */
+export function describe({ result, part, net: { x, y } }) {
+  const inches = (v) => Math.max(1, Math.round(v / 0.0254));
+  if (part === 'traffic' || result === 'post') return '';
+  if (result === 'miss') {
+    const high = y - NET.h, wide = Math.abs(x) - NET.halfW;
+    return [high > 0 && `${inches(high)} in high`, wide > 0 && `${inches(wide)} in wide ${x > 0 ? 'right' : 'left'}`].filter(Boolean).join(', ');
+  }
+  return ZONES[zoneOf(x, y)].label;
+}

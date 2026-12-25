@@ -17,7 +17,7 @@ The arena needs a computer with a real graphics card. On a slow one the picture 
     python -m snapshot synthetic    # simulated camera footage through the real tracker
 
 Move the mouse to the top edge for the menu. Keys: `P` players, `N` next player, `1` free shoot, `2` 60 seconds,
-`3` shootout, `4` rush, `S`/`A` next/previous shooting spot, `Space` start a rush early, `G` difficulty, `M` mute, `-`/`+` volume, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
+`3` shootout, `4` rush, `5` targets, `H` my shots, `S`/`A` next/previous shooting spot, `Space` start a rush early, `G` difficulty, `B` picture, `M` mute, `-`/`+` volume, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
 
 ## Shooting spots and modes
 
@@ -29,14 +29,20 @@ You always shoot from the same pad. The picture turns and moves so the net is wh
 | Left and right circle | 30 ft | From the faceoff dot; the goalie comes across to face you |
 | Left and right point | 65 ft | A teammate screens the goalie, who sees the puck late. Hit the teammate and the shot is blocked |
 
-Free shoot and 60 seconds use the chosen spot. The two skating modes give you five attempts each:
+Free shoot, 60 seconds and targets use the chosen spot.
+
+- **Targets (`5`):** ten shots, each at a ring on the net. A hit is 100 points, plus 50 if it also goes in. Rings show up more often
+  where you score least.
+
+The two skating modes give you five attempts each:
 
 - **Shootout (`3`):** you start at centre ice and weave in.
 - **Rush (`4`):** you come down one wing at full speed and either cut across the front or stay wide.
 
 Put a puck on the pad during the countdown, watch the goalie, and shoot once at any moment. He starts well out and backs in,
 follows your sideways moves a little late, and opens his legs when he pushes across. An attempt ends about 19 ft
-from the net, because the tarp itself is 15 ft away.
+from the net, because the tarp itself is 15 ft away. Goals are shown again in slow motion; `Space` or a click skips the replay.
+Shots during a replay aren't counted.
 
 ## Difficulty
 
@@ -54,13 +60,24 @@ The panel estimates how many shots he will stop at your usual speed. Each player
 by itself when you switch players. For a young player start with Beginner: a slow shot gives any goalie much more time,
 so even Youth stops most shots under 30 mph. Shots slower than `min_speed_mph` (10) are scored without a speed.
 
+## Where you score
+
+Under each result you see where the puck went, or how far it missed by. Press `H` for the whole picture: goals and shots in each part
+of the net, what to work on, and how each day went. Players see this session, the last 30 days or all time (their latest 5,000 shots);
+guests see this session. A part of the net is only judged after 5 shots on it.
+
+## Picture
+
+Press `B` to set brightness, contrast, colour and shadow detail at the tarp, with the room lit as it will be. It is saved on this computer.
+**Projector** is a brighter starting point, not measured on a real projector.
+
 ## Players and records
 
 Press `P` to add players and see everyone's records, and `N` to hand over between turns. Each player has:
 
 - **Hardest shot:** any shot with a measured speed, including misses.
 - **Free shoot best:** the longest run of goals in a row.
-- **60 seconds, shootout and rush bests:** the highest score in each.
+- **60 seconds, targets, shootout and rush bests:** the highest score in each.
 
 These are kept separately for each difficulty (every slider combination counts as its own), and for each spot where you choose one, because a streak against a Youth goalie isn't
 comparable to one against a Pro. Mouse and demo shots never count toward real records. Shots by "Guest" aren't saved.
@@ -144,6 +161,11 @@ Recalibrate whenever a camera, the projector or the tarp moves.
 | `game/main.js` | Game loop and stats |
 | `game/rink.js` | Arena: stands, net and lights |
 | `game/boards.js`, `ice.js`, `crowd.js` | Boards and glass; ice and its reflections; fans. Edit `SPONSORS` in `boards.js` to put your own names on the boards |
+| `game/moves.js` | The goalie's reactions and habits, which never affect scoring |
+| `game/replay.js` | Slow-motion replays and their cameras |
+| `game/feedback.js`, `report.js` | Strong and weak spots, targets; the My shots screen |
+| `game/audio.js`, `tools/build_sounds.py` | Sounds, and how they were made from public-domain recordings (BigSoundBank, CC0, and Wikimedia Commons) |
+| `tools/build_fans.py` | Builds the detailed fans in the front rows from public-domain MakeHuman models |
 | `game/post.js` | The "TV camera": background blur, contact shadows, glow and colour |
 | `game/assets/knights.png` | The team logo, used on the sweaters, gear, boards, puck and score panels |
 | `game/effects.js` | Puck, its motion blur, and ice spray |

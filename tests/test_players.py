@@ -123,3 +123,22 @@ def test_custom_difficulties_have_their_own_records(store):
     for bad in ("custom", "custom-70-0-1-3-50", "custom-70-1-1-3-50x", "", None, 3):
         with pytest.raises(Invalid):
             store.add_round(p, {**SETUP, "goalie": bad, "mode": "timed", "score": 1, "goals": 1, "shots": 1})
+
+
+def test_history_is_one_players_shots_in_order(store):
+    a, b = store.add("Ann"), store.add("Ben")
+    shoot(store, a, "goal", 50)
+    shoot(store, a, "save", 60, part="glove", mode="target")
+    shoot(store, a, "goal", 99, source="mouse")
+    shoot(store, b, "goal", 40)
+    assert [(s["mph"], s["result"], s["part"], s["mode"]) for s in store.history(a, "camera")] == [(50, "goal", "", "free"), (60, "save", "glove", "target")]
+    assert [s["mph"] for s in store.history(a, "camera", limit=1)] == [60]
+    with pytest.raises(Invalid):
+        store.history(99, "camera")
+
+
+def test_target_rounds_keep_their_own_best(store):
+    p = store.add("Ann")
+    store.add_round(p, {**SETUP, "mode": "target", "score": 650, "goals": 2, "shots": 10})
+    best = store.player(p, "camera")["best"]
+    assert best["target"][0]["score"] == 650 and best["timed"] == []

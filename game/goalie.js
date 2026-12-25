@@ -67,7 +67,7 @@ export class Goalie {
 
   /** x, z: where he stands in the room. look: the point he watches, in the room. */
   update(pose, x, z, time, look) {
-    const P = this.part, b = pose.butterfly;
+    const P = this.part, b = pose.butterfly; // his reactions and habits (moves.js) also set nod, yaw and roll, for his head
     const breath = Math.sin(time * 1.7) * 0.004 * (1 - b);
     x += pose.x;
     this.group.position.set(x, 0, z); this.group.scale.setScalar(pose.size);
@@ -77,7 +77,7 @@ export class Goalie {
     const k = skeleton(pose);
 
     for (const [side, s, leg] of [['Left', -1, k.left], ['Right', 1, k.right]]) {
-      const top = vec(leg.top), toe = vec(leg.toe), up = top.clone().sub(toe).normalize(), pad = P['pad' + side];
+      const top = vec(leg.top), toe = vec(leg.toe), up = top.clone().sub(toe).normalize(), pad = P['pad' + side], b = leg.down;
       pad.position.copy(top).add(toe).multiplyScalar(0.5);
       // Turn the face out a touch when standing, square to the shooter when down.
       pad.quaternion.setFromUnitVectors(UP, up).multiply(new THREE.Quaternion().setFromAxisAngle(UP, s * 0.16 * (1 - b)));
@@ -88,15 +88,15 @@ export class Goalie {
       under.position.set((toe.x + top.x * b) / (1 + b), 0.002, 0.02); under.scale.set(0.70 + 0.75 * b, 0.95, 1);
       this.span(P['thigh' + side], vec(leg.hip), vec(leg.knee), 0.21);
     }
-    P.waist.position.set(0, k.hip[1] - 0.01, k.hip[2] + 0.015);
+    P.waist.position.set(k.hip[0], k.hip[1] - 0.01, k.hip[2] + 0.015);
 
     P.collar.position.set(k.neck[0], k.neck[1] + breath * 0.5, k.neck[2]); P.collar.rotation.x = 0.12;
-    P.mask.position.set(0, k.head[1] + breath, k.head[2]);
-    const eye = new THREE.Vector3(x, k.head[1] * pose.size, z + k.head[2]);
+    P.mask.position.set(k.head[0], k.head[1] + breath, k.head[2]);
+    const eye = new THREE.Vector3(x + k.head[0] * pose.size, k.head[1] * pose.size, z + k.head[2]);
     const aim = look ? look.clone().sub(eye) : new THREE.Vector3(0, -1, 4.5);
     const yaw = THREE.MathUtils.clamp(Math.atan2(aim.x, Math.max(aim.z, 0.4)), -0.55, 0.55), pitch = THREE.MathUtils.clamp(Math.atan2(-aim.y, Math.hypot(aim.x, Math.max(aim.z, 0.4))), -0.2, 0.34);
     this.yaw = THREE.MathUtils.lerp(this.yaw ?? yaw, yaw, 0.25); this.pitch = THREE.MathUtils.lerp(this.pitch ?? pitch, pitch, 0.25);
-    P.mask.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    P.mask.rotation.set(this.pitch + (pose.nod || 0), THREE.MathUtils.clamp(this.yaw + (pose.yaw || 0), -0.72, 0.72), (pose.roll || 0) - k.head[0] * 1.6, 'YXZ');
 
     P.glove.position.set(pose.glove[0], pose.glove[1], 0.085);
     const g = k.glove, fore = Math.atan2(g.wrist[1] - g.elbow[1], g.wrist[0] - g.elbow[0]);

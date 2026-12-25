@@ -15,6 +15,7 @@
     <div id="where"></div>
     <div class="big"><span id="speed">--</span><small>mph</small></div>
     <div id="result" aria-live="polite">Ready</div>
+    <div id="detail"></div>
     <dl>
       <dt>Goals</dt><dd id="goals">0</dd>
       <dt>On net</dt><dd id="onnet">0</dd>
@@ -37,11 +38,15 @@
       <dt>60 sec</dt><dd id="bestround">--</dd>
       <dt>Shootout</dt><dd id="bestshootout">--</dd>
       <dt>Rush</dt><dd id="bestrush">--</dd>
+      <dt>Targets</dt><dd id="besttarget">--</dd>
     </dl>
     <div class="key"><i class="g"></i>goal <i class="s"></i>save <i class="m"></i>post or miss</div>
   </section>
   <div id="call" hidden aria-hidden="true"></div>
+  <div id="aim" hidden aria-live="polite"></div>
   <div id="center" hidden></div>
+  <div id="replay" aria-hidden="true"><b>Replay</b> <span>Space to skip</span></div>
+  <div id="wipe" hidden aria-hidden="true"></div>
   <div id="power" hidden><i></i></div>
   <div id="link"></div>
   <div id="notice" hidden aria-live="polite"></div>
@@ -50,8 +55,8 @@
     <p id="empty">Add a name to start keeping records.</p>
     <table id="table">
       <thead>
-        <tr><th rowspan="2">Tap a name to play</th><th rowspan="2">Difficulty</th><th rowspan="2">Hardest shot</th><th colspan="2" id="here"></th><th colspan="2" id="here2">Skating in</th><th rowspan="2">Best 60 sec, any setup</th><th rowspan="2"></th></tr>
-        <tr><th>Streak</th><th>60 sec</th><th>Shootout</th><th>Rush</th></tr>
+        <tr><th rowspan="2">Tap a name to play</th><th rowspan="2">Difficulty</th><th rowspan="2">Hardest shot</th><th colspan="3" id="here"></th><th colspan="2" id="here2">Skating in</th><th rowspan="2">Best 60 sec, any setup</th><th rowspan="2"></th></tr>
+        <tr><th>Streak</th><th>60 sec</th><th>Targets</th><th>Shootout</th><th>Rush</th></tr>
       </thead>
       <tbody id="rows"></tbody>
     </table>
@@ -64,6 +69,18 @@
     <div id="dials"></div>
     <p id="expect" aria-live="polite"></p>
   </section>
+  <section id="picture" hidden aria-label="Picture">
+    <header><h1>Picture</h1><button class="close">Done (Esc)</button></header>
+    <div class="row"><button id="standard">Standard</button><button id="projector">Projector</button></div>
+    <div id="looks"></div>
+    <p>Set this at the tarp with the lights as you'll have them. You should see the net's cords and the folds in his black shoulders.</p>
+  </section>
+  <section id="report" hidden aria-label="My shots">
+    <header><h1>Shots by <span id="rwho"></span></h1><div class="row" id="ranges"></div><button class="close">Close (Esc)</button></header>
+    <div id="totals"></div>
+    <div id="where2"><svg id="netmap" viewBox="-6 -6 312 206" role="img" aria-label="Goals and shots on net in each part of the net"></svg><div><ul id="advice"></ul>
+      <table id="days"><thead><tr><th>Day</th><th>Shots</th><th>On net</th><th>Goals per shot on net</th><th>Avg mph</th><th>Hardest</th></tr></thead><tbody id="dayrows"></tbody></table></div></div>
+  </section>
   <nav id="menu">
     <button data-act="players"><b>P</b> Players</button>
     <button data-act="next"><b>N</b> Next player</button>
@@ -71,8 +88,11 @@
     <button data-act="timed"><b>2</b> 60 seconds</button>
     <button data-act="shootout"><b>3</b> Shootout</button>
     <button data-act="rush"><b>4</b> Rush</button>
+    <button data-act="target"><b>5</b> Targets</button>
+    <button data-act="report"><b>H</b> My shots</button>
     <button data-act="spot"><b>S</b> <span id="spot"></span></button>
     <button data-act="level"><b>G</b> <span id="level"></span></button>
+    <button data-act="picture"><b>B</b> Picture</button>
     <button data-act="mute"><b>M</b> <span id="sound"></span></button>
     <button data-act="full"><b>F</b> Full screen</button>
     <button data-act="export"><b>E</b> Export</button>

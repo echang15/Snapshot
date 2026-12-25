@@ -155,3 +155,14 @@ test('points', () => {
   assert.equal(points('goal', 5, 60 * MPH), 360);
   assert.equal(points('goal', 1, null), 100);
 });
+
+test('he has several ways to go down, and each covers the ice where the puck is going', () => {
+  const r = rng(23), seen = new Set();
+  for (let i = 0; i < 500; i++) {
+    const stance = setStance(LEVELS.pro, r), s = makeShot(front, r() * 1.6 - 0.8, 0.06, 20 * MPH), plan = planSave(LEVELS.pro, stance, () => front, s, r);
+    if (!plan.drop) continue;
+    seen.add(plan.style + plan.side); const pose = poseAt(plan, stance, 2);
+    for (let x = 0; x <= 0.6; x += 0.05) assert.ok(hitPart(pose, pose.x + plan.side * x, 0.05), `${plan.style} leaves a gap at ${x}`);
+  }
+  assert.deepEqual([...seen].sort(), ['butterfly-1', 'butterfly1', 'half-1', 'half1', 'kick-1', 'kick1']);
+});

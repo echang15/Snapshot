@@ -24,8 +24,8 @@ CREATE INDEX IF NOT EXISTS rounds_by_player ON rounds(player_id, source);
 """
 # Mouse and demo shots are kept apart from real ones, so they can never set a real record.
 SOURCES = {"camera", "mouse", "synthetic", "replay"}
-MODES, RESULTS = {"free", "timed", "shootout", "rush"}, {"goal", "save", "post", "miss"}
-SCORED = ("timed", "shootout", "rush")  # modes that end with a score; free shoot counts goal streaks
+MODES, RESULTS = {"free", "timed", "shootout", "rush", "target"}, {"goal", "save", "post", "miss"}
+SCORED = ("timed", "shootout", "rush", "target")  # modes that end with a score; free shoot counts goal streaks
 # A preset, or custom-<size>-<reactions>-<quickness>-<positioning>-<skating speed>. See DIALS in game/sim.js.
 GOALIE = re.compile(r"beginner|kids|youth|junior|college|pro|custom-(\d{2,3})(-([1-9]|10)){3}-(\d{2,3})")
 SPOTS = {"front", "slot", "highSlot", "leftCircle", "rightCircle", "leftPoint", "rightPoint", "rush"}
@@ -145,6 +145,13 @@ class Store:
         return {"id": p["id"], "name": p["name"], "shots": len(shots), "goals": sum(s["result"] == "goal" for s in shots),
                 "hardest": max((s["mph"] for s in shots if s["mph"] is not None), default=None),
                 "best": {"free": free, **{m: [{k: r[k] for k in ("goalie", "spot", "score")} for r in rounds if r["mode"] == m] for m in SCORED}}}
+
+    def history(self, player_id, source, limit=5000):
+        """Their latest shots, oldest first, for the shooting report."""
+        self.player(player_id, source)
+        rows = self.db.execute("SELECT time, mode, goalie, spot, x, y, mph, result, part FROM shots WHERE player_id = ? AND source = ? "
+                               "ORDER BY id DESC LIMIT ?", (player_id, source, limit)).fetchall()
+        return [dict(r) for r in reversed(rows)]
 
     def export_csv(self):
         cols = ["time", "player", "source", "mode", "goalie", "spot", "distance_ft", "x_m", "y_m", "mph", "result", "part"]

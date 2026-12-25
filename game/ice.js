@@ -2,7 +2,7 @@
 // and softly where skates have chewed it up.
 import * as THREE from 'three';
 import { Reflector } from './vendor/Reflector.js';
-import { ARENA } from './post.js';
+import { ARENA, STANDINS } from './post.js';
 import { HALF, BACK, FAR, boardLine, paint } from './boards.js';
 
 const W = HALF * 2, L = FAR - BACK, PX = 128;
@@ -73,7 +73,7 @@ export function buildIce() {
   mirror.rotation.x = -Math.PI / 2; mirror.position.z = BACK + L / 2;
   const seen = mirror.getRenderTarget().texture; seen.generateMipmaps = true; seen.minFilter = THREE.LinearMipmapLinearFilter;
   const draw = mirror.onBeforeRender; // it has to see the arena too
-  mirror.onBeforeRender = function (r, s, camera) { mirror.getReflectionCamera(camera).layers.enable(ARENA); draw.call(mirror, r, s, camera); };
+  mirror.onBeforeRender = function (r, s, camera) { const seenBy = mirror.getReflectionCamera(camera).layers; seenBy.set(0); seenBy.enable(ARENA); seenBy.enable(STANDINS); draw.call(mirror, r, s, camera); };
 
   const mat = new THREE.MeshStandardMaterial({ map: lines(), color: 0xc3ced8, roughness: 0.3 });
   mat.onBeforeCompile = (s) => {

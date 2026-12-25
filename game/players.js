@@ -53,7 +53,7 @@ export class Players {
   showBests() {
     const p = this.current;
     $('besthard').textContent = p?.hardest ? Math.round(p.hardest) + ' mph' : '--';
-    for (const [id, mode] of [['beststreak', 'free'], ['bestround', 'timed'], ['bestshootout', 'shootout'], ['bestrush', 'rush']]) $(id).textContent = (p && this.best(p, mode)) ?? '--';
+    for (const [id, mode] of [['beststreak', 'free'], ['bestround', 'timed'], ['bestshootout', 'shootout'], ['bestrush', 'rush'], ['besttarget', 'target']]) $(id).textContent = (p && this.best(p, mode)) ?? '--';
   }
 
   /** Saves a shot or round for `player`. Resolves to {before, after}, or null for a guest. */
@@ -70,6 +70,9 @@ export class Players {
       return { before, after };
     } catch (e) { this.onNotice(`Not saved: ${e.message}`, true); return null; }
   }
+
+  /** Every shot saved for the current player, oldest first. */
+  history() { return api('GET', `/${this.current.id}/shots?source=${this.source}`); }
 
   async add(name) {
     try {
@@ -96,7 +99,7 @@ export class Players {
     $('kind').textContent = 'Scores are at each player\'s own difficulty. ' + { camera: '', mouse: 'Mouse play is scored separately from real shots.', synthetic: 'Demo shots are scored separately from real shots.', replay: 'Replayed clips are scored separately from live shots.' }[this.source];
     $('empty').hidden = this.list.length > 0; $('table').hidden = !this.list.length;
     const top = (f) => Math.max(0, ...this.list.map((p) => f(p) || 0));
-    const cols = [(p) => p.hardest && Math.round(p.hardest), (p) => this.best(p, 'free'), (p) => this.best(p, 'timed'), (p) => this.best(p, 'shootout'), (p) => this.best(p, 'rush')];
+    const cols = [(p) => p.hardest && Math.round(p.hardest), (p) => this.best(p, 'free'), (p) => this.best(p, 'timed'), (p) => this.best(p, 'target'), (p) => this.best(p, 'shootout'), (p) => this.best(p, 'rush')];
     const leads = cols.map(top);
     body.replaceChildren(...[...this.list].sort((a, b) => (this.best(b, 'timed') || 0) - (this.best(a, 'timed') || 0)).map((p) => {
       const tr = el('tr'), pick = el('button', p.name, 'pick'); if (p.id === this.current?.id) tr.className = 'on';

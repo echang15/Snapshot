@@ -56,7 +56,8 @@ function buildStands() {
   const calm = words(['LET\u2019S GO KNIGHTS', 'DELAWARE KNIGHTS', 'MAKE SOME NOISE'], ['#04301b', '#0a7a42'], '#ffffff'), loud = words(['GOAL!', 'GOAL!', 'GOAL!', 'GOAL!'], ['#d99a00', '#ffc83c'], '#06331d');
   const o = out(ROWS) - 1.0, y = floor(ROWS) - 0.9, ribbon = wall(o, y, o, y + 0.85, 14, basic(0xffffff, calm)); ribbon.material.color.setScalar(1.5);
   group.add(ribbon, wall(o, y + 0.85, o + 0.05, y + 14, 1, basic(0x05070c)), wall(o, y - 1.2, o, y, 1, basic(0x07090f)));
-  const crowd = buildCrowd(seats); group.add(...crowd.objects);
+  const near = ([x, , z]) => Math.hypot(x, (z - BACK) * 1.6); seats.sort((a, b) => near(a) - near(b)); // the seats you see behind the net
+  const crowd = buildCrowd(seats, 330); group.add(...crowd.objects);
   return { group, uniforms: crowd.uniforms, update(time, excite) {
     const m = ribbon.material; m.map = excite > 0.15 ? loud : calm; m.map.offset.x = excite > 0.15 ? 0 : time * 0.03; m.color.setScalar(excite > 0.15 ? 1.2 + 1.6 * (Math.sin(time * 18) > 0) : 1.5);
   } };
@@ -136,7 +137,7 @@ export function buildRink(scene, renderer) {
     const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.7, 20), std(0x15181d, 0.4)); stand.position.set(x, 1.34, BACK - 0.32); arena.add(stand);
     const l = new THREE.PointLight(0xff1a12, 0, 9); l.position.set(x, 2.0, BACK + 0.5); rink.add(l); return l;
   });
-  arena.traverse((o) => o.layers.set(ARENA));
+  arena.traverse((o) => o.layers.set(o.userData.layer ?? ARENA));
 
   // Lights: one hard key above and in front, cool light from behind on both sides to draw a bright edge
   // round the players, and a little fill. The ice and stands do the rest through the environment.
@@ -152,8 +153,11 @@ export function buildRink(scene, renderer) {
     setLamp(v) { bulb.color.setRGB(0.05 + v * 9, 0.004 + v * 0.10, 0.005 + v * 0.08); for (const l of beacons) l.intensity = v * 26; stands.uniforms.beacon.value.setRGB(v * 0.35, v * 0.02, v * 0.02); },
     hitNet(p) { net.ripple.hit.value.copy(p); net.ripple.since.value = 0; },
     cheer() { this.cheering = 4.2; },
+    /** A near miss: some of them jump up. */
+    gasp() { this.gasping = 0.9; },
     update(time, dt) {
-      this.cheering = Math.max(0, (this.cheering || 0) - dt); excite += ((this.cheering > 0 ? 1 : 0) - excite) * Math.min(1, dt * (this.cheering > 0 ? 5 : 1.4));
+      this.cheering = Math.max(0, (this.cheering || 0) - dt); this.gasping = Math.max(0, (this.gasping || 0) - dt);
+      const want = this.cheering > 0 ? 1 : this.gasping > 0 ? 0.42 : 0; excite += (want - excite) * Math.min(1, dt * (want > excite ? 5 : 1.4));
       stands.uniforms.time.value = time % 1000; stands.uniforms.excite.value = excite; stands.update(time, excite); net.ripple.since.value += dt;
     },
   };

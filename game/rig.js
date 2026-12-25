@@ -3,9 +3,9 @@
 const UPPER = 0.31, FORE = 0.30;
 
 export function skeleton(pose) {
-  const b = pose.butterfly || 0, neck = [0, pose.neck[1], 0.0], hip = [0, pose.hip[1], -0.13];
+  const neck = [pose.neck[0], pose.neck[1], 0.0], hip = [pose.hip[0], pose.hip[1], -0.13];
   const arm = (hand, s) => {
-    const sh = [s * 0.205, pose.neck[1] - 0.06, -0.035], h = [pose[hand][0], pose[hand][1], 0.05];
+    const sh = [neck[0] + s * 0.205, pose.neck[1] - 0.06, -0.035], h = [pose[hand][0], pose[hand][1], 0.05];
     const d = h.map((v, i) => v - sh[i]), len = Math.hypot(...d), reach = Math.min(len, (UPPER + FORE) * 0.995);
     const wrist = sh.map((v, i) => v + d[i] / len * reach);
     // Elbow: out to the side, a little down and back, at the distance the arm bones allow.
@@ -14,10 +14,11 @@ export function skeleton(pose) {
     const side = hint.map((v, i) => v - along * u[i]), n = Math.hypot(...side) || 1;
     return { shoulder: sh, elbow: sh.map((v, i) => v + u[i] * a + side[i] / n * bend), wrist };
   };
-  const leg = (top, toe, s) => ({
+  const leg = (top, toe, s, b = pose.butterfly || 0) => ({ // b: how far this leg is down
+    down: b,
     top: [top[0], top[1], 0.05], toe: [toe[0], toe[1], 0.05 + 0.05 * (1 - b)],
-    hip: [s * 0.145, pose.hip[1] - 0.02, -0.155], knee: [top[0] - s * 0.01, top[1] - 0.21 * (1 - b), -0.05 - 0.03 * (1 - b)],
+    hip: [hip[0] + s * 0.145, pose.hip[1] - 0.02, -0.155], knee: [top[0] - s * 0.01, top[1] - 0.21 * (1 - b), -0.05 - 0.03 * (1 - b)],
   });
-  return { neck, hip, head: [0, pose.head[1], 0.05], blocker: arm('blocker', -1), glove: arm('glove', 1),
-    left: leg(pose.lPadTop, pose.lPadToe, -1), right: leg(pose.rPadTop, pose.rPadToe, 1) };
+  return { neck, hip, head: [pose.head[0], pose.head[1], 0.05], blocker: arm('blocker', -1), glove: arm('glove', 1),
+    left: leg(pose.lPadTop, pose.lPadToe, -1, pose.downL), right: leg(pose.rPadTop, pose.rPadToe, 1, pose.downR) };
 }

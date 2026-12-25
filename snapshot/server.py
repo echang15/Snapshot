@@ -164,6 +164,9 @@ def player_routes(store):
         store.add_shot(pid(request), d)
         return web.json_response(store.player(pid(request), d["source"]))
 
+    async def history(request):
+        return web.json_response(store.history(pid(request), source(request)))
+
     async def finished_round(request):
         d = await body(request)
         store.add_round(pid(request), d)
@@ -175,7 +178,7 @@ def player_routes(store):
 
     one = r"/api/players/{id:\d+}"
     return [web.get("/api/players", listing), web.post("/api/players", add), web.patch(one, rename), web.delete(one, remove),
-            web.post(one + "/shots", shot), web.post(one + "/rounds", finished_round), web.get("/api/shots.csv", export)]
+            web.post(one + "/shots", shot), web.get(one + "/shots", history), web.post(one + "/rounds", finished_round), web.get("/api/shots.csv", export)]
 
 
 def serve(cfg, source, clip=None, open_browser=True, store=None):

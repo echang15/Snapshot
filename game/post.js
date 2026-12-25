@@ -5,7 +5,7 @@
 // blurred background can't bleed over the goalie or the net, which stay perfectly sharp to aim at.
 import * as THREE from 'three';
 
-export const ARENA = 1; // layer number
+export const ARENA = 1, FANS = 2, STANDINS = 3; // layer numbers. The detailed front rows (FANS) are swapped for simple ones in the ice's reflection.
 const LEVELS = 5;
 
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -67,7 +67,7 @@ uniform sampler2D map; uniform vec2 px;
 void main() { vec3 c = vec3(0); for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) c += texture2D(map, vUv + vec2(x, y) * px).rgb * (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0); gl_FragColor = vec4(c / 16.0, 1.0); }`;
 
 const GRADE = /* glsl */`
-uniform sampler2D map, shade, glow; uniform float time, exposure, goal; uniform vec2 px;
+uniform sampler2D map, shade, glow; uniform float time, exposure, goal; uniform vec2 px; uniform vec3 look; // look: contrast, colour, lift in the shadows
 vec3 film(vec3 c) { // ACES, fitted by Stephen Hill
   c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;
   c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
@@ -87,13 +87,15 @@ void main() {
   c = mix(vec3(l), c, 1.14); c = mix(c, c * c * (3.0 - 2.0 * c), 0.22); // richer colour, firmer contrast
   c += (vec3(-0.006, 0.0, 0.014)) * (1.0 - l); // cool shadows
   c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+  c = pow(c, vec3(1.0 / (1.0 + look.z))); c = clamp((c - 0.45) * look.x + 0.45, 0.0, 1.0);
+  c = max(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, look.y), 0.0);
   c += (fract(sin(dot(gl_FragCoord.xy + fract(time) * 61.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.012;
   gl_FragColor = vec4(c, 1.0);
 }`;
 
 export class Broadcast {
   constructor(renderer, scene, camera) {
-    Object.assign(this, { renderer, scene, camera, goal: 0, exposure: 1 });
+    Object.assign(this, { renderer, scene, camera, goal: 0, exposure: 1, look: new THREE.Vector3(1, 1, 0) });
     renderer.toneMapping = THREE.NoToneMapping; // done in GRADE
     const target = (samples, depth) => { const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples }); if (depth) t.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType); return t; };
     this.arena = target(4, true); this.soft = target(0); this.play = target(4, true); this.occlusion = target(0); this.smoothed = target(0);
@@ -107,7 +109,7 @@ export class Broadcast {
     this.smooth = pass({ map: this.occlusion.texture, depth: this.play.depthTexture, unproject: m(), px: px() }, SMOOTH);
     this.down = pass({ map: null, px: px(), knee: 0 }, DOWN); this.up = pass({ map: null, px: px() }, UP);
     this.up.blending = THREE.AdditiveBlending; this.up.transparent = true;
-    this.grade = pass({ map: this.play.texture, shade: this.smoothed.texture, glow: this.glow[0].texture, time: 0, exposure: 1, goal: 0, px: px() }, GRADE);
+    this.grade = pass({ map: this.play.texture, shade: this.smoothed.texture, glow: this.glow[0].texture, time: 0, exposure: 1, goal: 0, px: px(), look: this.look }, GRADE);
   }
 
   resize() {
@@ -118,6 +120,9 @@ export class Broadcast {
     this.lens.uniforms.radius.value = h * 0.019;
   }
 
+  /** Each is a percentage, from the picture settings. */
+  setPicture({ brightness, contrast, colour, shadows }) { this.exposure = (brightness / 100) ** 1.6; this.look.set(contrast / 100, colour / 100, shadows / 100); }
+
   draw(material, target) { this.quad.material = material; this.renderer.setRenderTarget(target); this.renderer.render(this.flat, this.flatCamera); }
 
   /** focus: metres from the eye to the net. */
@@ -126,7 +131,7 @@ export class Broadcast {
     for (const p of [this.lens, this.shade, this.smooth]) p.uniforms.unproject.value.copy(camera.projectionMatrixInverse);
     this.shade.uniforms.project.value.copy(camera.projectionMatrix);
 
-    camera.layers.set(ARENA); r.shadowMap.autoUpdate = false;
+    camera.layers.set(ARENA); camera.layers.enable(FANS); r.shadowMap.autoUpdate = false;
     r.setRenderTarget(this.arena); r.render(scene, camera);
     this.lens.uniforms.focus.value = focus; this.draw(this.lens, this.soft);
 

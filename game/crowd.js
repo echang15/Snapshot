@@ -1,6 +1,13 @@
 // The people in the stands: one low-detail seated figure, drawn a few thousand times with
 // different clothes. They fidget, and get to their feet with their arms up when you score.
+// The rows nearest the glass are detailed people instead, made by tools/build_fans.py.
 import * as THREE from 'three';
+import { FANS, STANDINS } from './post.js';
+import { LOGO } from './boards.js';
+
+const people = await fetch('assets/fans.json').then((r) => r.json()), blob = await fetch('assets/fans.bin').then((r) => r.arrayBuffer());
+const outfits = await new THREE.TextureLoader().loadAsync('assets/fans.webp'); outfits.colorSpace = THREE.SRGBColorSpace; outfits.flipY = false; outfits.anisotropy = 8;
+const crest = new THREE.Texture(LOGO); crest.colorSpace = THREE.SRGBColorSpace; crest.generateMipmaps = true; crest.minFilter = THREE.LinearMipmapLinearFilter; crest.needsUpdate = true;
 
 const SHIRT = 0, SKIN = 1, HAIR = 2, PANTS = 3;
 
@@ -68,8 +75,57 @@ void main() {
   gl_FragColor = vec4(vC * face * (vLit * vec3(0.92, 0.97, 1.08) + beacon), 1.0);
 }`;
 
-/** seats: [x, floor height, z, direction faced]. */
-export function buildCrowd(seats) {
+// The detailed people. Each point has a sitting and a cheering position and normal.
+const NEAR_VERT = /* glsl */`
+attribute vec3 cheer, cheerNormal; attribute vec4 look; attribute vec4 seat; attribute vec3 shirt, extra;
+uniform float time, excite; varying vec3 vN, vShirt, vChest; varying vec2 vUv; flat varying float vKind; varying float vHigh, vDim;
+void main() {
+  float r = extra.x, on = smoothstep(r * 0.5, r * 0.5 + 0.35, excite), hop = on * abs(sin(time * (4.0 + r * 3.0) + r * 40.0)) * 0.07;
+  vec3 p = mix(position, cheer, on); p.y += sin(on * 3.1416) * 0.06 + hop;
+  p.xz += vec2(sin(time * (0.5 + r) + r * 60.0), cos(time * (0.4 + r) + r * 90.0)) * 0.018 * smoothstep(0.45, 1.2, position.y) * (1.0 + 2.5 * on);
+  float c = cos(seat.w), s = sin(seat.w); mat3 turn = mat3(c, 0, -s, 0, 1, 0, s, 0, c);
+  vN = turn * mix(look.xyz, cheerNormal, on); vUv = uv; vKind = look.w * 127.0; vShirt = shirt;
+  vChest = vec3((position.x) / 0.20 + 0.5, 0.5 - (position.y - 0.86) / 0.23, look.z < 0.35 ? 0.0 : extra.z > 0.5 ? 1.0 : 0.6);
+  vHigh = position.y; vDim = mix(1.0, 0.30, smoothstep(0.3, 5.0, seat.y));
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(turn * p * extra.y + seat.xyz, 1.0);
+}`;
+const NEAR_FRAG = /* glsl */`
+uniform sampler2D outfits, crest; uniform vec3 beacon; varying vec3 vN, vShirt, vChest; varying vec2 vUv; flat varying float vKind; varying float vHigh, vDim;
+void main() {
+  vec4 t = texture2D(outfits, vUv); if (vKind > 1.5 && vKind < 2.5 && t.a < 0.45) discard;
+  vec3 c = t.rgb, n = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
+  if (vKind < 0.5) { // dyed to this fan's colour, keeping the folds but not the print on the front
+    if (vChest.z > 0.3) c = mix(texture2D(outfits, vUv, 5.0).rgb, c, smoothstep(0.14, 0.18, length((vChest.xy - 0.5) * vec2(0.20, 0.23))));
+    c = vShirt * clamp(0.45 + 3.2 * dot(c, vec3(0.35, 0.4, 0.25)), 0.4, 1.5);
+    vec2 q = vChest.xy; if (vChest.z > 0.99 && q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) { vec4 k = texture2D(crest, vec2(q.x, 1.0 - q.y)); c = mix(c, k.rgb, k.a); }
+  } else if (vKind > 2.5) c *= 0.45;
+  else if (vKind < 1.5) c = pow(c, vec3(0.82)) * 0.9;
+  vec3 toIce = normalize(vec3(0.0, -0.25, 1.0));
+  float up = max(n.y, 0.0), wrap = max(dot(n, toIce) * 0.6 + 0.4, 0.0), rim = max(-n.z * 0.3 + n.y * 0.5, 0.0);
+  float lit = (0.06 + 0.60 * wrap * wrap * vDim * 1.35 + 0.42 * up * up + 0.10 * rim) * (smoothstep(0.30, 0.85, vHigh) * 0.75 + 0.25);
+  gl_FragColor = vec4(c * (lit * vec3(0.95, 0.98, 1.05) + beacon), 1.0);
+}`;
+
+/** Draws the seats as detailed people. put: the per-fan data, as for the simple crowd. */
+function detailed(seats, put, uniforms) {
+  const material = new THREE.ShaderMaterial({ uniforms: { ...uniforms, outfits: { value: outfits }, crest: { value: crest } }, vertexShader: NEAR_VERT, fragmentShader: NEAR_FRAG, side: THREE.DoubleSide });
+  const who = seats.map(() => 0); let before = -1; // nobody sits next to their double
+  seats.forEach((_, i) => { do who[i] = Math.random() * people.people.length | 0; while (who[i] === before); before = who[i]; });
+  return people.people.map(({ points, index, at }, k) => {
+    const mine = seats.map((_, i) => i).filter((i) => who[i] === k), g = new THREE.InstancedBufferGeometry();
+    const pos = new Int16Array(blob, at, points * 8), nor = new THREE.InterleavedBuffer(new Int8Array(blob, at + points * 16, points * 8), 8);
+    const real = (off) => { const a = new Float32Array(points * 3); for (let i = 0; i < points; i++) for (let c = 0; c < 3; c++) a[i * 3 + c] = pos[i * 8 + off + c] * people.scale; return new THREE.BufferAttribute(a, 3); };
+    g.setAttribute('position', real(0)); g.setAttribute('cheer', real(4));
+    g.setAttribute('look', new THREE.InterleavedBufferAttribute(nor, 4, 0, true)); g.setAttribute('cheerNormal', new THREE.InterleavedBufferAttribute(nor, 3, 4, true));
+    g.setAttribute('uv', new THREE.BufferAttribute(new Uint16Array(blob, at + points * 24, points * 2), 2, true)); g.setIndex(new THREE.BufferAttribute(new Uint16Array(blob, at + points * 28, index), 1));
+    for (const [name, size] of [['seat', 4], ['shirt', 3], ['extra', 3]]) g.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(mine.flatMap((i) => put[name].slice(i * size, i * size + size))), size));
+    g.instanceCount = mine.length;
+    const m = new THREE.Mesh(g, material); m.frustumCulled = false; m.userData.layer = FANS; return m;
+  });
+}
+
+/** seats: [x, floor height, z, direction faced], nearest to the net first. The first `close` of them get detailed people. */
+export function buildCrowd(seats, close) {
   const g = figure(), n = seats.length, rand = Math.random, pick = (a) => a[rand() * a.length | 0];
   const rgb = (hex) => new THREE.Color(hex).toArray(), put = { seat: [], shirt: [], skin: [], hair: [], extra: [] };
   // About half wear the home team's colours.
@@ -80,10 +136,13 @@ export function buildCrowd(seats) {
     put.seat.push(...s); put.shirt.push(...shirt.map((v) => v * shade)); put.skin.push(...pick(skins)); put.hair.push(...pick(rand() < 0.22 ? hats : hairs));
     put.extra.push(rand(), 0.92 + rand() * 0.16, fan ? (shirt[0] > 0.5 ? 2 : 1) : 0);
   }
-  for (const [k, a] of Object.entries(put)) g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(a), a.length / n));
-  g.instanceCount = n;
   const uniforms = { time: { value: 0 }, excite: { value: 0 }, beacon: { value: new THREE.Color(0, 0, 0) } };
-  const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG })); mesh.frustumCulled = false;
+  const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG });
+  const simple = (from, to, layer) => {
+    const part = new THREE.InstancedBufferGeometry(); part.index = g.index; Object.assign(part.attributes, g.attributes); part.instanceCount = to - from;
+    for (const [k, a] of Object.entries(put)) { const size = a.length / n; part.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(a.slice(from * size, to * size)), size)); }
+    const m = new THREE.Mesh(part, material); m.frustumCulled = false; m.userData.layer = layer; return m;
+  };
 
   // Camera flashes here and there, many more after a goal.
   const spots = seats.filter(() => rand() < 0.12), fg = new THREE.BufferGeometry();
@@ -93,5 +152,5 @@ export function buildCrowd(seats) {
     vertexShader: 'attribute float r; uniform float time, excite; varying float v; void main() { float k = floor(time * 9.0 + r * 50.0), n = fract(sin(k * 12.9898 + r * 7823.3) * 43758.5); v = step(mix(0.9993, 0.975, excite), n) * (1.0 - fract(time * 9.0 + r * 50.0)); vec4 p = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * p; gl_PointSize = v > 0.0 ? 90.0 / -p.z : 0.0; }',
     fragmentShader: 'varying float v; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(0.9, 0.95, 1.0) * 14.0 * v * pow(max(1.0 - d, 0.0), 2.0), 1.0); }' }));
   flashes.frustumCulled = false;
-  return { objects: [mesh, flashes], uniforms };
+  return { objects: [simple(close, n), simple(0, close, STANDINS), ...detailed(seats.slice(0, close), put, uniforms), flashes], uniforms };
 }

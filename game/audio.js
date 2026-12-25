@@ -1,39 +1,49 @@
-// Synthesised rink sounds, so there are no audio files to ship.
-let ctx, noise, out, level = 1;
+// Rink sounds. The recordings are made by tools/build_sounds.py; an echo is added here so they all
+// sound as if they were in the same big building.
+const FILES = ['pads1', 'pads2', 'glove', 'stick', 'post', 'boards', 'net', 'stride1', 'stride2', 'stride3', 'stop', 'horn', 'buzzer', 'whistle', 'cheer', 'ohh', 'crowd'];
+// event: [files to choose from, loudness, how much of the arena you hear]
+const EVENTS = {
+  save: [['pads1', 'pads2'], 0.9, 0.25], glove: [['glove'], 0.9, 0.25], stick: [['stick'], 0.6, 0.2], post: [['post'], 0.8, 0.5], boards: [['boards'], 0.8, 0.45],
+  net: [['net'], 0.35, 0.1], stride: [['stride1', 'stride2', 'stride3'], 0.28, 0.1], stop: [['stop'], 0.4, 0.15], horn: [['horn'], 0.6, 0.5], buzzer: [['buzzer'], 0.4, 0.5],
+  whistle: [['whistle'], 0.3, 0.45], cheer: [['cheer'], 0.75, 0.2], ohh: [['ohh'], 0.6, 0.2],
+};
+let ctx, out, echo, murmur, level = 1, tension = 0;
+const clips = {};
+
 /** 0 is silent, 1 is full. Takes effect at once, even on a sound that is playing. */
 export function setVolume(v) { level = v; if (out) out.gain.value = v; }
+
+/** How worked up the crowd is while you play, 0 to 1. */
+export function setTension(v) { if (murmur && Math.abs(v - tension) > 0.02) { tension = v; murmur.gain.setTargetAtTime(0.16 + 0.24 * v, ctx.currentTime, 0.6); } }
+
+/** Browsers only allow sound after a key or click, so this is called from those. */
 export function unlock() {
   if (!ctx) {
     ctx = new AudioContext();
-    out = ctx.createGain(); out.gain.value = level; out.connect(ctx.destination);
-    noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-    const d = noise.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    out = ctx.createGain(); out.gain.value = level;
+    const limit = ctx.createDynamicsCompressor(); limit.threshold.value = -9; limit.ratio.value = 8; out.connect(limit); limit.connect(ctx.destination);
+    // The echo of a rink: about two seconds, duller as it fades.
+    const n = ctx.sampleRate * 2.2, room = ctx.createBuffer(2, n, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = room.getChannelData(c); let v = 0; for (let i = 0; i < n; i++) { const u = i / n; v += (Math.random() * 2 - 1 - v) * (0.75 - 0.6 * u); d[i] = i < ctx.sampleRate * 0.018 ? 0 : v * (1 - u) ** 2 * Math.exp(-u * 4); } }
+    echo = ctx.createConvolver(); echo.buffer = room; echo.connect(out);
+    for (const f of FILES) fetch(`assets/sounds/${f}.ogg`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b)).then((b) => { clips[f] = b; if (f === 'crowd') startCrowd(b); }).catch((e) => console.warn(`No sound for ${f}:`, e));
+    document.addEventListener('visibilitychange', () => (document.hidden ? ctx.suspend() : ctx.resume()));
   }
   ctx.resume();
 }
-function env(peak, len, delay = 0) {
-  const g = ctx.createGain(), t = ctx.currentTime + delay;
-  g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.001, t + len);
-  g.connect(out); return g;
+function startCrowd(buffer) {
+  const s = ctx.createBufferSource(); s.buffer = buffer; s.loop = true;
+  murmur = ctx.createGain(); murmur.gain.value = 0; murmur.gain.setTargetAtTime(0.16, ctx.currentTime, 1.5); s.connect(murmur); murmur.connect(out); s.start();
 }
-function tone(freq, type, peak, len) {
-  const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq;
-  o.connect(env(peak, len)); o.start(); o.stop(ctx.currentTime + len); return o;
-}
-function hiss(freq, peak, len) {
-  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter();
-  s.buffer = noise; s.loop = true; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.8;
-  s.connect(f); f.connect(env(peak, len)); s.start(); s.stop(ctx.currentTime + len);
-}
-export function play(name) {
+/** rate: 0.5 plays it at half speed. delay: seconds from now. */
+export function play(name, { gain = 1, rate = 1, delay = 0 } = {}) {
   if (!ctx || ctx.state !== 'running') return;
-  if (name === 'save') { hiss(350, 0.9, 0.16); tone(95, 'sine', 0.7, 0.14); }
-  else if (name === 'glove') { hiss(1100, 0.8, 0.09); tone(160, 'sine', 0.4, 0.08); }
-  else if (name === 'post') { for (const [f, p] of [[1180, 0.4], [1930, 0.25], [3120, 0.15]]) tone(f, 'sine', p, 0.9); }
-  else if (name === 'miss') { hiss(240, 0.7, 0.2); tone(70, 'sine', 0.6, 0.25); }
-  else if (name === 'goal') { for (const f of [233, 294, 349]) tone(f, 'sawtooth', 0.09, 1.3); hiss(900, 0.16, 1.8); }
-  else if (name === 'whistle') { for (const f of [2750, 2890]) tone(f, 'square', 0.05, 0.45); hiss(2800, 0.15, 0.4); }
-  else if (name === 'stride') hiss(2600, 0.10, 0.13);
-  else if (name === 'beep') tone(880, 'sine', 0.2, 0.12);
+  if (name === 'beep') {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime; o.frequency.value = 880; g.gain.setValueAtTime(0.16, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    o.connect(g); g.connect(out); g.connect(echo); o.start(); o.stop(t + 0.15); return;
+  }
+  const [files, loud, wet] = EVENTS[name], b = clips[files[Math.random() * files.length | 0]]; if (!b) return;
+  const s = ctx.createBufferSource(), g = ctx.createGain(), w = ctx.createGain();
+  s.buffer = b; s.playbackRate.value = rate * (0.96 + Math.random() * 0.08); g.gain.value = loud * gain; w.gain.value = wet;
+  s.connect(g); g.connect(out); g.connect(w); w.connect(echo); s.start(ctx.currentTime + delay);
 }

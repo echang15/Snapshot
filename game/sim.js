@@ -182,14 +182,28 @@ const BUTTERFLY = {
   blocker: [-0.50, 0.52], glove: [0.52, 0.58],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
+// Other ways to go down, as changes to the butterfly for a puck on his left (the shooter's right).
+// kick: that leg shoots out along the ice. half: only that knee drops, so he can push off the other leg.
+const DOWN = {
+  butterfly: {},
+  kick: { rPadTop: [0.15, 0.18], rPadToe: [0.80, 0.17], lPadTop: [-0.08, 0.18], lPadToe: [-0.64, 0.13], hip: [-0.02, 0.50], neck: [0.03, 0.80], head: [0.06, 0.99] },
+  half: { rPadTop: [0.12, 0.18], rPadToe: [0.70, 0.14], lPadTop: [-0.15, 0.52], lPadToe: [-0.25, 0.13], hip: [0, 0.55], neck: [0.03, 0.85], head: [0.05, 1.05] },
+};
+const flip = { rPadTop: 'lPadTop', rPadToe: 'lPadToe', lPadTop: 'rPadTop', lPadToe: 'rPadToe' };
+/** Where he ends up when he drops in a given style toward side s (1: shooter's right). */
+function downPose(style, s) {
+  const pose = { ...BUTTERFLY };
+  for (const [k, [x, y]] of Object.entries(DOWN[style] || {})) pose[s < 0 ? flip[k] || k : k] = [x * s, y];
+  return pose;
+}
 export const SIZE = { head: 0.112, torso: 0.185, hips: 0.15, thigh: 0.115, shoulder: 0.095, arm: 0.072, skate: 0.045, pad: 0.14, glove: 0.165, blocker: 0.10, blockerHalf: 0.10, blade: 0.042, paddle: 0.036, shaft: 0.015 };
 
 export const STICK = 0.80; // blade to blocker hand, m
 
-/** The set position he holds before a shot, relative to being square. Varied so the openings change. */
+/** The set position he holds before a shot, relative to being square. Varied so the openings change. wide: -1 upright, 1 low and wide. */
 export function setStance(level, rng = Math.random) {
   const r = () => rng() * 2 - 1;
-  return { size: level.size, x: r() * level.drift, gloveY: r() * 0.12, blockerY: r() * 0.10, traffic: (r() < 0 ? -1 : 1) * (0.12 + 0.38 * rng()) };
+  return { size: level.size, x: r() * level.drift, gloveY: r() * 0.12, blockerY: r() * 0.10, wide: r(), traffic: (r() < 0 ? -1 : 1) * (0.12 + 0.38 * rng()) };
 }
 
 /** First time after the shot that f(t) falls to zero, or null. */
@@ -215,9 +229,11 @@ export function planSave(level, stance, placeAt, shot, rng = Math.random) {
   const rel = read[0] - stance.x;
   // Through traffic he picks the puck up late: the more the skater covers his sight line, the later.
   const hidden = placeAt(0).trafficZ === undefined ? 0 : 0.13 + 0.24 * clamp(1 - (Math.abs(stance.traffic || 0) - 0.15) / 0.45, 0, 1);
+  const drop = read[1] < 0.45 * level.size, far = Math.abs(rel) / level.size, luck = rng();
+  const style = far > 0.32 && luck < 0.6 ? 'kick' : far > 0.12 && luck > 0.72 ? 'half' : 'butterfly';
   return {
-    level, stance, read, react: level.react + hidden,
-    drop: read[1] < 0.45 * level.size,
+    style, side: rel < 0 ? -1 : 1, level, stance, read, react: level.react + hidden,
+    drop,
     hand: read[1] > 0.22 * level.size && Math.abs(rel) > 0.12 ? (rel > 0 ? 'glove' : 'blocker') : null,
     shift: clamp(rel, -0.45, 0.45),
   };
@@ -230,7 +246,7 @@ export function settleTime(outcome, plan) {
 
 /** The nearest point to p that the hand can get to: 0.60 m from the shoulder, the arm length in rig.js. */
 function withinReach(hand, pose, p) {
-  const shoulder = [hand === 'glove' ? 0.205 : -0.205, pose.neck[1] - 0.06], d = Math.hypot(p[0] - shoulder[0], p[1] - shoulder[1]);
+  const shoulder = [pose.neck[0] + (hand === 'glove' ? 0.205 : -0.205), pose.neck[1] - 0.06], d = Math.hypot(p[0] - shoulder[0], p[1] - shoulder[1]);
   return d > 0.60 ? mix2(shoulder, p, 0.60 / d) : p;
 }
 
@@ -239,8 +255,10 @@ export function poseAt(plan, stance, t, spread = 0) {
   const level = plan?.level;
   const dt = plan ? Math.max(0, t - (plan.react ?? level.react)) : 0;
   const u = plan?.drop ? smooth(dt / level.drop) : 0;
-  const pose = {};
-  for (const k in READY) pose[k] = mix2(READY[k], BUTTERFLY[k], u);
+  const pose = {}, down = plan?.drop ? downPose(plan.style, plan.side) : BUTTERFLY, w = (stance.wide || 0) * (1 - u);
+  for (const k in READY) pose[k] = mix2(READY[k], down[k], u);
+  pose.downL = pose.downR = u; if (plan?.style === 'half' && plan.drop) pose[plan.side > 0 ? 'downL' : 'downR'] = u * 0.12;
+  pose.lPadToe[0] -= 0.035 * w; pose.rPadToe[0] += 0.035 * w; for (const k of ['hip', 'neck', 'head']) pose[k][1] -= 0.02 * w;
   if (spread) for (const [k, dx, dy] of [['lPadTop', -0.05, -0.03], ['lPadToe', -0.13, 0], ['rPadTop', 0.05, -0.03], ['rPadToe', 0.13, 0], ['hip', 0, -0.04], ['neck', 0, -0.04], ['head', 0, -0.04], ['bladeA', -0.07, 0.03], ['bladeB', -0.07, 0.03]]) {
     pose[k][0] += dx * spread * (1 - u); pose[k][1] += dy * spread * (1 - u);
   }
@@ -251,7 +269,8 @@ export function poseAt(plan, stance, t, spread = 0) {
     const push = Math.min(Math.abs(plan.shift), level.slide * dt * smooth(dt / 0.15));
     x += Math.sign(plan.shift) * push;
     if (plan.hand) {
-      const from = pose[plan.hand];
+      const from = pose[plan.hand], lean = clamp((plan.read[0] - x) / level.size * 0.16, -0.09, 0.09) * smooth(dt * level.hand / 0.6);
+      pose.hip[0] += lean * 0.3; pose.neck[0] += lean; pose.head[0] += lean * 1.4; // he leans into it
       const to = withinReach(plan.hand, pose, [(plan.read[0] - x) / level.size, plan.read[1] / level.size]);
       const d = Math.hypot(to[0] - from[0], to[1] - from[1]);
       if (d > 1e-6) pose[plan.hand] = mix2(from, to, Math.min(1, level.hand * dt / d));
@@ -282,16 +301,16 @@ function segDist(p, a, b) {
  * model, so the gaps you see are the gaps that score. tools/check_outline.cjs measures the match.
  */
 export function bodyParts(pose) {
-  const s = SIZE, k = skeleton(pose), b = pose.blocker, half = s.blockerHalf, [nx, ny] = pose.neck, down = pose.butterfly || 0;
+  const s = SIZE, k = skeleton(pose), b = pose.blocker, half = s.blockerHalf, [nx, ny] = pose.neck;
   const up = [b[0] - pose.bladeA[0], b[1] - pose.bladeA[1]], n = Math.hypot(...up), knob = [b[0] + up[0] / n * 0.58, b[1] + up[1] / n * 0.58];
-  const skate = (toe, side) => [[toe[0] + side * 0.05, 0.05], [toe[0] + side * (0.05 + 0.15 * down), 0.05 + 0.03 * down]];
+  const skate = (toe, side, down) => [[toe[0] + side * 0.05, 0.05], [toe[0] + side * (0.05 + 0.15 * down), 0.05 + 0.03 * down]];
   return [
     ['glove', pose.glove, pose.glove, s.glove],
     ['blocker', [b[0], b[1] - half], [b[0], b[1] + half], s.blocker],
     ['pads', pose.lPadTop, pose.lPadToe, s.pad],
     ['pads', pose.rPadTop, pose.rPadToe, s.pad],
-    ['skate', ...skate(pose.lPadToe, -1), s.skate],
-    ['skate', ...skate(pose.rPadToe, 1), s.skate],
+    ['skate', ...skate(pose.lPadToe, -1, k.left.down), s.skate],
+    ['skate', ...skate(pose.rPadToe, 1, k.right.down), s.skate],
     ['stick', pose.bladeA, pose.bladeB, s.blade],
     ['stick', pose.bladeA, b, s.paddle],
     ['stick', b, knob, s.shaft],
