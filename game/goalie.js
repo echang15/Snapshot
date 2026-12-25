@@ -22,7 +22,7 @@ export class Goalie {
     // Soft contact shadow, where the pads and skates block the arena light from the ice.
     const c = document.createElement('canvas'); c.width = c.height = 128;
     const x = c.getContext('2d'), v = x.createRadialGradient(64, 64, 6, 64, 64, 64);
-    v.addColorStop(0, 'rgba(18,30,44,.62)'); v.addColorStop(0.5, 'rgba(18,30,44,.30)'); v.addColorStop(1, 'rgba(18,30,44,0)'); x.fillStyle = v; x.fillRect(0, 0, 128, 128);
+    v.addColorStop(0, 'rgba(10,18,30,.85)'); v.addColorStop(0.5, 'rgba(14,24,38,.42)'); v.addColorStop(1, 'rgba(18,30,44,0)'); x.fillStyle = v; x.fillRect(0, 0, 128, 128);
     g.contact = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.y = 0.002; g.group.add(m); return m; });
     const files = await Promise.all(FILES.map((f) => loader.loadAsync(`assets/${f}.glb`)));
     files.forEach(({ scene }, i) => {
@@ -30,6 +30,7 @@ export class Goalie {
         if (o.isMesh) {
           o.castShadow = o.receiveShadow = true; o.frustumCulled = false;
           if (o.material.map) o.material.map.anisotropy = maxAnisotropy;
+          if (/^(pad|blockerBoard|stickShaft|gloveShell)/.test(o.material.name)) o.material.color.setScalar(1.22); // gear is brighter than cloth
           if (o.material.metalness > 0.5) o.material.envMapIntensity = 1.6;
         }
         if (o.isBone) g.part[o.name] = o;
@@ -72,7 +73,7 @@ export class Goalie {
       skate.position.set(leg.toe[0] + s * (0.015 + 0.10 * b), 0.0, -0.01 - 0.10 * b);
       skate.rotation.set(0, s * (0.30 + 0.95 * b), s * -0.25 * b);
       const under = this.contact[s < 0 ? 0 : 1];
-      under.position.set((toe.x + top.x * b) / (1 + b), 0.002, 0.02); under.scale.set(0.55 + 0.75 * b, 0.62, 1);
+      under.position.set((toe.x + top.x * b) / (1 + b), 0.002, 0.02); under.scale.set(0.70 + 0.75 * b, 0.95, 1);
       this.span(P['thigh' + side], vec(leg.hip), vec(leg.knee), 0.21);
     }
     P.waist.position.set(0, k.hip[1] - 0.01, k.hip[2] + 0.015);

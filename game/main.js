@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { FT, MPH, G, NET, PUCK, PRESETS, DIALS, SPOTS, RUSHES, spotPlace, makeRush, toRoom, toRink, makeShot, setStance, planSave, poseAt, resolveShot, settleTime, points, levelFor, dialsOf, goalieId, saveRate } from './sim.js';
 import { buildRink, bounce } from './rink.js';
+import { Broadcast } from './post.js';
+import { Effects } from './effects.js';
 import { Goalie, loadSkater } from './goalie.js';
 import { play, unlock } from './audio.js';
 import { Players } from './players.js';
@@ -16,24 +18,25 @@ if (!SPOTS[settings.spot]) settings.spot = 'front';
 
 // ---- Rendering. The tarp is treated as a window into the rink, seen from the
 // low behind the puck, so whatever is at the tarp plane (the goalie, by default) is life-size.
-const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' });
-renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+const renderer = new THREE.WebGLRenderer({ canvas: $('view'), powerPreference: 'high-performance' });
+renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
 const eye = new THREE.Vector3(venue.puckX, venue.viewHeight, venue.puckToTarp);
 camera.position.copy(eye);
+const tv = new Broadcast(renderer, scene, camera);
 const rink = buildRink(scene, renderer);
 const goalie = await Goalie.load(renderer.capabilities.getMaxAnisotropy()); scene.add(goalie.group);
 const skater = await loadSkater(); scene.add(skater);
-const puck = new THREE.Mesh(new THREE.CylinderGeometry(PUCK.r, PUCK.r, PUCK.halfH * 2, 28), new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.6 }));
-puck.castShadow = true; puck.visible = false; scene.add(puck);
+const effects = new Effects(scene), puck = effects.puck;
 
+let detail = 1, slow = 0; // on a computer that can't keep up, draw fewer pixels
 function resize() {
   const a = venue.imageWidth / venue.imageHeight, w = Math.min(innerWidth, innerHeight * a), h = w / a;
   Object.assign($('stage').style, { width: w + 'px', height: h + 'px' }); $('stage').style.setProperty('--u', w / 100 + 'px');
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(w, h, false);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * detail); renderer.setSize(w, h, false);
   const n = 0.1, k = n / eye.z, L = -venue.imageWidth / 2, B = venue.imageBottom;
-  camera.projectionMatrix.makePerspective((L - eye.x) * k, (-L - eye.x) * k, (B + venue.imageHeight - eye.y) * k, (B - eye.y) * k, n, 60, camera.coordinateSystem, camera.reversedDepth);
-  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  camera.projectionMatrix.makePerspective((L - eye.x) * k, (-L - eye.x) * k, (B + venue.imageHeight - eye.y) * k, (B - eye.y) * k, n, 90, camera.coordinateSystem, camera.reversedDepth);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert(); tv.resize();
 }
 addEventListener('resize', resize); resize();
 
@@ -41,7 +44,7 @@ addEventListener('resize', resize); resize();
 let spotLayout, stance, live = null, trip = null, // trip: the current skate toward the net
   mode = 'free', round = null, lamp = 0, bannerTimer;
 const padSpot = new THREE.Vector3(venue.puckX, 0, venue.puckToTarp); // where the real puck waits
-let easeFrom = null, easeT = 0, shownPose = null;
+let easeFrom = null, easeT = 0, shownPose = null, wasDown = 0;
 let input = 'mouse', noticeTimer; // input: where shots come from, as the server reports it
 let shots = []; // this session's shots, all players; the full history is on the server
 const goalieOf = (player) => { const g = goalies[player?.id ?? 'guest']; return g && dialsOf(g) ? g : 'college'; };
@@ -84,7 +87,8 @@ function finish(s) {
   s.done = true;
   const { result, part, net } = s.outcome;
   play(part === 'traffic' ? 'save' : result === 'save' && part === 'glove' ? 'glove' : result);
-  if (result === 'goal') lamp = 1;
+  if (result === 'goal') { lamp = 1; rink.cheer(); callGoal(s.speed); }
+  { const { x, y, z } = s.outcome.point; if (result !== 'goal') effects.spray([x, y, z + 0.12], [0, 0.5, 1.2], part === 'glove' ? 6 : 26, 1.3, 0.03); }
   const labels = { goal: 'Goal!', save: { glove: 'Glove save', blocker: 'Blocker save', pads: 'Pad save', stick: 'Stick save', skate: 'Skate save', mask: 'Off the mask' }[part] || 'Body save', post: 'Off the post', miss: part === 'traffic' ? 'Blocked in front' : 'Missed the net' };
   showResult(labels[result], result === 'goal' ? 'goal' : result === 'save' ? 'save' : 'none', s.speed);
   {
@@ -123,7 +127,7 @@ function movePuck(s, dt) {
   if (s.pos.y < PUCK.halfH) { s.pos.y = PUCK.halfH; s.vel.y = Math.abs(s.vel.y) > 0.6 ? -s.vel.y * 0.3 : 0; s.vel.x *= 0.995; s.vel.z *= 0.995; }
   if (s.outcome.result === 'goal') { // the net catches it
     const depth = -0.9 + 0.38 * Math.min(s.pos.y / NET.h, 1), side = NET.halfW - 0.1;
-    if (s.pos.z < depth) { s.pos.z = depth; s.vel.set(s.vel.x * 0.05, Math.min(s.vel.y, 0) * 0.2, 0.5); }
+    if (s.pos.z < depth) { if (s.vel.z < -3) rink.hitNet(s.pos); s.pos.z = depth; s.vel.set(s.vel.x * 0.05, Math.min(s.vel.y, 0) * 0.2, 0.5); }
     if (s.pos.z < -0.05 && Math.abs(s.pos.x) > side) { s.pos.x = Math.sign(s.pos.x) * side; s.vel.x = 0; }
   } else bounce(s.pos, s.vel);
 }
@@ -221,6 +225,12 @@ DIALS.forEach((d, i) => {
 $('dclose').addEventListener('click', closeDifficulty);
 
 // ---- Panels
+let callTimer;
+/** The broadcast graphic that sweeps in after a goal. */
+function callGoal(speed) {
+  $('call').innerHTML = `<b>Goal</b><span>${speed ? `${Math.round(speed / MPH)} mph` : ''}</span>`;
+  $('call').hidden = true; void $('call').offsetWidth; $('call').hidden = false; clearTimeout(callTimer); callTimer = setTimeout(() => { $('call').hidden = true; }, 2300);
+}
 function showResult(text, kind, speed) {
   $('result').textContent = text; $('result').className = kind; $('speed').textContent = speed ? Math.round(speed / MPH) : '--';
 }
@@ -243,7 +253,7 @@ function drawStats() {
   g.clearRect(0, 217.5, 300, 20); g.strokeStyle = 'rgba(255,255,255,.18)'; g.lineWidth = 1.5;
   g.beginPath(); g.moveTo(X(0), Y(NET.h) + 3); g.lineTo(X(0), Y(0)); g.moveTo(X(-NET.halfW) + 3, Y(NET.h / 2)); g.lineTo(X(NET.halfW) - 3, Y(NET.h / 2)); g.stroke();
   for (const q of s.slice(-60)) {
-    g.fillStyle = { goal: '#5fe08a', save: '#ffb35c' }[q.result] || '#7d8b97';
+    g.fillStyle = { goal: '#5fe08a', save: '#feb81c' }[q.result] || '#7d8b97';
     g.beginPath(); g.arc(Math.min(293, Math.max(7, X(q.x))), Math.max(7, Y(q.y)), 6, 0, 7); g.fill();
   }
   g.font = '600 21px sans-serif'; g.textAlign = 'center'; g.fillStyle = '#fff'; g.strokeStyle = '#0a1118'; g.lineWidth = 5;
@@ -307,7 +317,9 @@ reposition(); drawStats(); connect();
 // ---- Main loop
 let last = performance.now();
 renderer.setAnimationLoop((now) => {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const took = now - last, dt = Math.min(0.05, took / 1000); last = now;
+  if (took < 250) slow = Math.max(0, slow + (took > 24 ? 1 : -1)); // longer gaps are a hidden tab, not slow drawing
+  if (slow > 90 && detail > 0.55) { detail *= 0.8; slow = 0; resize(); }
   tickRound(dt);
   if (charge !== null) $('power').firstElementChild.style.width = (power() - 30) / 0.6 + '%';
   if (live) {
@@ -324,10 +336,13 @@ renderer.setAnimationLoop((now) => {
     pose = out;
   }
   shownPose = pose;
+  if (pose.butterfly > 0.55 && wasDown <= 0.55) for (const s of [-1, 1]) effects.spray([place.goalieX + pose.x + s * 0.5 * pose.size, 0.02, place.goalieZ + 0.12], [s * 1.5, 0.9, 0.7], 55, 0.9, 0.22); // his pads hit the ice
+  wasDown = pose.butterfly;
   if (live) {
     const p = puckInRoom(live, place, pose); puck.position.set(p.x, p.y, p.z);
     // Until a real puck reaches the tarp plane there is nothing virtual to draw.
     puck.visible = live.simulated || live.done || p.z < 0;
+    puck.rotation.y = live.t * 22; puck.rotation.x = live.done && live.vel ? Math.sin(live.t * 15) * Math.min(0.9, live.pos.y * 2) : 0.12 * Math.sin(live.t * 30);
   } else puck.visible = false;
   rink.group.position.set(place.goalX, 0, place.goalZ); rink.group.rotation.y = place.turn;
   skater.visible = place.trafficZ !== undefined;
@@ -335,6 +350,9 @@ renderer.setAnimationLoop((now) => {
   $('stage').classList.toggle('clear', !!trip && round.state === 'running' && !live && !trip.missed); // nothing in front of the net while you look for a hole
   $('where').textContent = `${trip ? RUSHES[mode] : SPOTS[settings.spot].label}, ${Math.round(place.dist / FT)} ft`;
   goalie.update(pose, place.goalieX, place.goalieZ, now / 1000, puck.visible ? puck.position : padSpot);
-  lamp = Math.max(0, lamp - dt / 1.8); rink.setLamp(lamp > 0 ? 0.6 + 0.4 * Math.sin(now / 60) : 0);
-  renderer.render(scene, camera);
+  lamp = Math.max(0, lamp - dt / 3); rink.setLamp(lamp > 0 ? Math.min(1, lamp * 3) * (0.6 + 0.4 * Math.sin(now / 60)) : 0);
+  const s = live, fast = s && (s.done ? s.vel?.length() > 6 : true);
+  effects.update(dt, renderer.domElement.height, !fast ? null : !s.done ? (ago) => (s.t > ago ? s.shot.at(s.t - ago) : null) : (ago) => { const [x, z] = toRoom(place, s.pos.x - s.vel.x * ago, s.pos.z - s.vel.z * ago); return { x, y: s.pos.y - s.vel.y * ago, z }; });
+  tv.goal = lamp * (0.5 + 0.5 * Math.sin(now / 60)); rink.update(now / 1000, dt);
+  tv.render(now / 1000, place.dist);
 });

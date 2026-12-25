@@ -1,60 +1,10 @@
-// The arena: ice, net, boards, glass, crowd and lights.
+// The arena: puts together the ice, boards, stands, net and lights.
 import * as THREE from 'three';
-import { Reflector } from './vendor/Reflector.js';
 import { NET } from './sim.js';
-
-function paint(w, h, draw, srgb = true) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; return t;
-}
-
-// One end of a standard rink: 85 ft wide, corners of 28 ft radius, end boards 11 ft behind the goal line.
-const HALF = 12.95, BACK = -3.35, CORNER = 8.53, FAR = 30, PX = 100;
-
-function iceTexture() {
-  const W = HALF * 2, L = FAR - BACK;
-  return paint(Math.round(W * PX), Math.round(L * PX), (g, w, h) => {
-    const X = (x) => (x + HALF) * PX, Y = (z) => (z - BACK) * PX, m = (v) => v * PX, red = '#b4232f', blue = '#1f4f9c';
-    const ring = (x, z, r) => { g.beginPath(); g.arc(X(x), Y(z), m(r), 0, 7); };
-    g.fillStyle = '#e6eef3'; g.fillRect(0, 0, w, h);
-    g.fillStyle = '#9cc8e4'; g.strokeStyle = red; g.lineWidth = m(0.05);
-    g.beginPath(); g.moveTo(X(-1.22), Y(0)); g.lineTo(X(-1.22), Y(1.37)); g.quadraticCurveTo(X(0), Y(2.28), X(1.22), Y(1.37)); g.lineTo(X(1.22), Y(0)); g.fill(); g.stroke();
-    g.fillStyle = red; g.fillRect(0, Y(0) - m(0.025), w, m(0.05));
-    g.fillStyle = blue; g.fillRect(0, Y(19.51) - m(0.15), w, m(0.3)); // blue line
-    g.fillStyle = red; g.fillRect(0, Y(27.13) - m(0.15), w, m(0.3)); // centre line
-    for (const s of [-1, 1]) {
-      const x = s * 6.71, z = 6.1;
-      ring(x, z, 4.57); g.stroke(); g.fillStyle = red; ring(x, z, 0.305); g.fill(); ring(x, 21.03, 0.305); g.fill();
-      for (const e of [-1, 1]) { // hash marks and the L shapes beside the dot
-        g.fillRect(X(x + e * 4.57) - (e < 0 ? m(0.61) : 0), Y(z - 0.86), m(0.61), m(0.05)); g.fillRect(X(x + e * 4.57) - (e < 0 ? m(0.61) : 0), Y(z + 0.86), m(0.61), m(0.05));
-        for (const f of [-1, 1]) { g.fillRect(X(x + e * 0.61) - (e < 0 ? m(0.9) : 0), Y(z + f * 0.23), m(0.9), m(0.05)); g.fillRect(X(x + e * 0.61), Y(z + f * 0.23) - (f < 0 ? m(1.2) : 0), m(0.05), m(1.2)); }
-      }
-    }
-    for (let i = 0; i < 9000; i++) { // skate marks
-      const x = Math.random() * w, y = Math.random() * h, a = Math.random() * 6.3, l = 12 + Math.random() * 150, c = (Math.random() - 0.5) * 50;
-      g.strokeStyle = `rgba(${Math.random() < 0.6 ? '255,255,255' : '140,165,185'},${0.08 + Math.random() * 0.25})`; g.lineWidth = 0.5 + Math.random() * 1.1;
-      g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + Math.cos(a) * l / 2 + c, y + Math.sin(a) * l / 2, x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
-    }
-  });
-}
-
-/** The line of the boards, `out` metres outside them. Returns [x, z, distance along]. */
-function boardLine(out = 0) {
-  const pts = [[-HALF - out, FAR]], cx = HALF - CORNER, cz = BACK + CORNER, r = CORNER + out;
-  for (let i = 0; i <= 24; i++) { const a = Math.PI + i / 24 * Math.PI / 2; pts.push([-cx + Math.cos(a) * r, cz + Math.sin(a) * r]); }
-  for (let i = 0; i <= 24; i++) { const a = -Math.PI / 2 + i / 24 * Math.PI / 2; pts.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r]); }
-  pts.push([HALF + out, FAR]);
-  let d = 0; return pts.map(([x, z], i) => { if (i) d += Math.hypot(x - pts[i - 1][0], z - pts[i - 1][1]); return [x, z, d]; });
-}
-
-/** A wall that follows the boards from (out0, y0) to (out1, y1); the texture repeats every `tile` metres. */
-function wall(out0, y0, out1, y1, tile, material) {
-  const a = boardLine(out0), b = boardLine(out1), pos = [], uv = [], idx = [];
-  a.forEach((p, i) => { const q = b[i]; pos.push(p[0], y0, p[1], q[0], y1, q[1]); uv.push(p[2] / tile, 0, p[2] / tile, 1); if (i) idx.push(2 * i - 2, 2 * i, 2 * i - 1, 2 * i - 1, 2 * i, 2 * i + 1); });
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, material); material.side = THREE.DoubleSide; m.receiveShadow = true; return m;
-}
+import { ARENA } from './post.js';
+import { HALF, BACK, CORNER, ADS, paint, wall, along, tiled, LETTERS, boardTexture, glassTexture } from './boards.js';
+import { buildIce } from './ice.js';
+import { buildCrowd } from './crowd.js';
 
 /** Keeps a loose puck inside the boards. p and v are in rink coordinates. */
 export function bounce(p, v) {
@@ -67,108 +17,144 @@ export function bounce(p, v) {
   const into = v.x * nx + v.z * nz; if (into > 0) { v.x = (v.x - 1.3 * into * nx) * 0.6; v.z = (v.z - 1.3 * into * nz) * 0.6; v.y *= 0.5; }
 }
 
-function crowdTexture() {
-  // Out of focus, as the stands are when you look at the goalie.
-  const sharp = document.createElement('canvas'); sharp.width = 2048; sharp.height = 640;
-  const g = sharp.getContext('2d'), w = 2048, h = 640;
-  g.fillStyle = '#0b0d12'; g.fillRect(0, 0, w, h);
-  for (let row = 11; row >= 0; row--) {
-    const y0 = h - 30 - row * 50; g.fillStyle = `rgba(0,0,0,.35)`; g.fillRect(0, y0 - 6, w, 60);
-    for (let x = -20; x < w; x += 30 + Math.random() * 8) {
-      if (Math.random() < 0.13) continue;
-      const y = y0 + Math.random() * 10, s = 0.9 + Math.random() * 0.25, l = (10 + Math.random() * 20) * (1 - row * 0.035);
-      g.fillStyle = `hsl(${[218, 218, 218, 355, 0, 30, 210][Math.random() * 7 | 0]} ${Math.random() < 0.4 ? 5 : 20 + Math.random() * 35}% ${Math.random() < 0.18 ? l + 34 : l}%)`;
-      g.beginPath(); g.ellipse(x, y + 34 * s, 17 * s, 26 * s, 0, 0, 7); g.fill();
-      const tone = [[24, 38, 38], [22, 40, 30], [20, 42, 20], [26, 45, 46]][Math.random() * 4 | 0];
-      g.fillStyle = `hsl(${tone[0]} ${tone[1]}% ${tone[2] * (0.75 - row * 0.02)}%)`; g.beginPath(); g.ellipse(x + 2, y, 7.5 * s, 10 * s, 0, 0, 7); g.fill();
-      g.fillStyle = `hsl(25 30% ${5 + Math.random() * 14}%)`; g.beginPath(); g.ellipse(x + 2, y - 5 * s, 8 * s, 7 * s, 0, Math.PI, 0); g.fill();
-    }
-  }
-  return paint(w, h, (c) => { c.filter = 'blur(7px)'; c.drawImage(sharp, 0, 0); });
-}
-
-function boardTexture() {
-  return paint(2048, 512, (g, w, h) => { // 12 m x 1 m
-    const v = g.createLinearGradient(0, 0, 0, h); v.addColorStop(0, '#dfe3e5'); v.addColorStop(0.55, '#d3d8db'); v.addColorStop(1, '#b4bcc2');
-    g.fillStyle = v; g.fillRect(0, 0, w, h);
-    for (let x = 60; x < w; x += 408) { g.fillStyle = 'rgba(40,50,60,.35)'; g.fillRect(x, 0, 2, h); }
-    for (let i = 0; i < 420; i++) { // puck and stick marks, mostly low
-      const x = Math.random() * w, y = h * (1 - Math.random() ** 1.8 * 0.95), n = 5 + Math.random() * 40;
-      g.strokeStyle = `rgba(25,28,34,${0.05 + Math.random() * 0.3})`; g.lineWidth = 0.8 + Math.random() * 3.2; g.lineCap = 'round';
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x + n, y + (Math.random() - 0.5) * 9); g.stroke();
-    }
-    g.filter = 'blur(1.2px)'; g.drawImage(g.canvas, 0, 0);
-  });
-}
-
 /** What the gear reflects: rows of lamps in a dark roof, dim stands, and bright ice below. */
 function arenaLight() {
   const s = new THREE.Scene(), glow = (v, tint = 0xffffff) => new THREE.MeshBasicMaterial({ color: new THREE.Color(tint).multiplyScalar(v), side: THREE.DoubleSide });
   const flat = (w, d, y, m, x = 0, z = 0) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m); p.rotation.x = -Math.PI / 2; p.position.set(x, y, z); s.add(p); };
-  flat(90, 90, -1, glow(1.15, 0xdfeaf2));
-  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(34, 28, 16, 40, 1, true), glow(0.05, 0x8fa0c0)); bowl.position.y = 7; s.add(bowl);
-  flat(80, 90, 15, glow(0.02));
-  for (let x = -12; x <= 12; x += 8) for (let z = -24; z <= 32; z += 8) flat(1.7, 1.7, 13, glow(62, 0xfff8ee), x, z);
+  flat(90, 90, -1, glow(0.75, 0xd6e6f4));
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(34, 28, 16, 40, 1, true), glow(0.035, 0x7f95c0)); bowl.position.y = 7; s.add(bowl);
+  const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(33, 33, 1.2, 40, 1, true), glow(1.2, 0x4ac080)); ribbon.position.y = 9; s.add(ribbon);
+  flat(80, 90, 15, glow(0.012));
+  for (let x = -12; x <= 12; x += 6) for (let z = -24; z <= 32; z += 7) flat(1.3, 2.6, 13, glow(58, 0xfffaf2), x, z);
   return s;
+}
+
+function buildStands() {
+  const seats = [], group = new THREE.Group(), basic = (color, map = null) => new THREE.MeshBasicMaterial({ color, map });
+  const chairs = tiled(paint(256, 64, (g, w, h) => { // a row of folded seats
+    const v = g.createLinearGradient(0, 0, 0, h); v.addColorStop(0, '#0f5a35'); v.addColorStop(1, '#04140c'); g.fillStyle = '#05070c'; g.fillRect(0, 0, w, h);
+    g.fillStyle = v; for (let i = 0; i < 4; i++) { g.beginPath(); g.roundRect(i * 64 + 5, 6, 54, h, 12); g.fill(); }
+  }));
+  const ROWS = 15, out = (i) => 1.15 + i * 0.84, floor = (i) => 0.25 + i * 0.36 + i * i * 0.010;
+  for (let i = 0; i < ROWS; i++) {
+    const dim = 0.75 * 0.93 ** i, y = floor(i), next = i + 1 < ROWS ? floor(i + 1) : y + 0.5;
+    group.add(wall(out(i) - 0.42, y, out(i) + 0.42, y, 1, basic(new THREE.Color(0x0a0d14).multiplyScalar(dim))));
+    group.add(wall(out(i) + 0.30, y + 0.42, out(i) + 0.36, y + 0.86, 2.24, basic(new THREE.Color(0xffffff).multiplyScalar(dim), chairs)));
+    group.add(wall(out(i) + 0.42, y, out(i) + 0.42, next, 1, basic(new THREE.Color(0x141a26).multiplyScalar(dim))));
+    for (const [x, z, face, d] of along(out(i), 0.56)) {
+      const aisle = Math.abs(((d / (1 + i * 0.03) + 5.5) % 11 + 11) % 11 - 0.6) < 0.62;
+      if (!aisle && Math.random() > 0.06 + i * 0.004) seats.push([x + (Math.random() - 0.5) * 0.06, y, z + (Math.random() - 0.5) * 0.06, face + (Math.random() - 0.5) * 0.5]);
+    }
+  }
+  // The scrolling light ribbon round the upper deck, and the dark above it.
+  const words = (text, back, ink) => tiled(paint(2048, 128, (g, w, h) => {
+    const v = g.createLinearGradient(0, 0, w, 0); v.addColorStop(0, back[0]); v.addColorStop(0.5, back[1]); v.addColorStop(1, back[0]); g.fillStyle = v; g.fillRect(0, 0, w, h);
+    g.fillStyle = ink; g.textBaseline = 'middle'; g.font = `italic 800 ${h * 0.86}px ${LETTERS}`;
+    const n = text.length, step = w / n; text.forEach((t, i) => { const m = g.measureText(t).width; g.fillText(t, i * step + (step - m) / 2, h * 0.54); });
+    g.fillStyle = 'rgba(0,0,0,.35)'; for (let x = 0; x < w; x += 4) g.fillRect(x, 0, 1, h); for (let y = 0; y < h; y += 4) g.fillRect(0, y, w, 1);
+  }));
+  const calm = words(['LET\u2019S GO KNIGHTS', 'DELAWARE KNIGHTS', 'MAKE SOME NOISE'], ['#04301b', '#0a7a42'], '#ffffff'), loud = words(['GOAL!', 'GOAL!', 'GOAL!', 'GOAL!'], ['#d99a00', '#ffc83c'], '#06331d');
+  const o = out(ROWS) - 1.0, y = floor(ROWS) - 0.9, ribbon = wall(o, y, o, y + 0.85, 14, basic(0xffffff, calm)); ribbon.material.color.setScalar(1.5);
+  group.add(ribbon, wall(o, y + 0.85, o + 0.05, y + 14, 1, basic(0x05070c)), wall(o, y - 1.2, o, y, 1, basic(0x07090f)));
+  const crowd = buildCrowd(seats); group.add(...crowd.objects);
+  return { group, uniforms: crowd.uniforms, update(time, excite) {
+    const m = ribbon.material; m.map = excite > 0.15 ? loud : calm; m.map.offset.x = excite > 0.15 ? 0 : time * 0.03; m.color.setScalar(excite > 0.15 ? 1.2 + 1.6 * (Math.sin(time * 18) > 0) : 1.5);
+  } };
+}
+
+/** The cage: posts and crossbar, the white base, and twine that gives when a puck hits it. */
+function buildNet() {
+  const net = new THREE.Group(), cast = (m) => { m.castShadow = m.receiveShadow = true; net.add(m); return m; };
+  const red = new THREE.MeshPhysicalMaterial({ color: 0xa80d18, roughness: 0.34, clearcoat: 0.7, clearcoatRoughness: 0.18 }), white = new THREE.MeshStandardMaterial({ color: 0xe4e8ea, roughness: 0.55 });
+  const r = NET.post, N = NET.halfW + r, H = NET.h + r, topBack = -0.5, botBack = -1.0; // pipe centres sit one radius outside the 6 x 4 ft opening
+  const bar = (len) => new THREE.CylinderGeometry(r, r, len, 32);
+  for (const s of [-1, 1]) {
+    cast(new THREE.Mesh(bar(H), red)).position.set(s * N, H / 2, 0); cast(new THREE.Mesh(new THREE.SphereGeometry(r, 32, 20), red)).position.set(s * N, H, 0);
+  }
+  const top = cast(new THREE.Mesh(bar(2 * N), red)); top.rotation.z = Math.PI / 2; top.position.y = H;
+  const pipe = (pts, rad) => cast(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, 'catmullrom', 0.25), 90, rad, 14), white));
+  pipe([[-N, 0.035, -0.03], [-N * 0.97, 0.035, botBack * 0.55], [-N * 0.62, 0.035, botBack], [N * 0.62, 0.035, botBack], [N * 0.97, 0.035, botBack * 0.55], [N, 0.035, -0.03]], 0.036);
+  pipe([[-N, H, -0.02], [-N * 0.93, H, topBack * 0.8], [-N * 0.75, H, topBack], [N * 0.75, H, topBack], [N * 0.93, H, topBack * 0.8], [N, H, -0.02]], 0.017);
+
+  const cord = paint(128, 128, (g, w) => { // knotted diamonds, lit from above
+    for (const [color, wide, dy] of [['#6f7780', 15, 3], ['#e9edf0', 11, 0], ['#ffffff', 4, -2]]) {
+      g.strokeStyle = color; g.lineWidth = wide; g.beginPath();
+      for (const o of [-w, 0, w]) { g.moveTo(o - 8, w / 2 + dy + 8); g.lineTo(o + w / 2 + 8, -8 + dy); g.moveTo(o - 8, w / 2 + dy - 8); g.lineTo(o + w / 2 + 8, w + 8 + dy); g.moveTo(o + w / 2 - 8, -8 + dy); g.lineTo(o + w + 8, w / 2 + 8 + dy); g.moveTo(o + w / 2 - 8, w + 8 + dy); g.lineTo(o + w + 8, w / 2 - 8 + dy); }
+      g.stroke();
+    }
+    g.fillStyle = '#f4f7f9'; for (const [x, y] of [[0, 64], [128, 64], [64, 0], [64, 128]]) { g.beginPath(); g.arc(x, y, 12, 0, 7); g.fill(); }
+  });
+  cord.wrapS = cord.wrapT = THREE.RepeatWrapping;
+  const ripple = { hit: { value: new THREE.Vector3() }, since: { value: 99 } };
+  const twine = new THREE.MeshStandardMaterial({ map: cord, transparent: true, side: THREE.DoubleSide, roughness: 0.85, depthWrite: false });
+  twine.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, ripple);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float slack; uniform vec3 hit; uniform float since;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        float near = distance(position, hit);
+        transformed.z -= slack * (0.045 + 0.20 * exp(-near * near * 9.0) * exp(-since * 5.0) * cos(since * 26.0) + 0.035 * exp(-since * 2.6) * sin(since * 21.0 - near * 9.0));`);
+  };
+  const panel = (a, b, c, d) => { // corners in order around the quad
+    const q = [a, b, c, d].map((p) => new THREE.Vector3(...p)), n = 24, pos = [], uv = [], slack = [], idx = [];
+    const wide = q[0].distanceTo(q[1]), tall = q[1].distanceTo(q[2]);
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+      const u = i / n, v = j / n; pos.push(...q[0].clone().lerp(q[1], u).lerp(q[3].clone().lerp(q[2], u), v));
+      uv.push((u - 0.5) * THREE.MathUtils.lerp(wide, q[3].distanceTo(q[2]), v) / 0.052, v * tall / 0.052); slack.push(Math.sin(u * Math.PI) ** 0.6 * Math.sin(v * Math.PI) ** 0.6);
+      if (i && j) { const k = j * (n + 1) + i; idx.push(k - n - 2, k - n - 1, k, k - n - 2, k, k - 1); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('slack', new THREE.Float32BufferAttribute(slack, 1));
+    g.setIndex(idx); g.computeVertexNormals(); net.add(new THREE.Mesh(g, twine));
+  };
+  const tx = N * 0.75, bx = N * 0.62;
+  panel([-bx, 0.04, botBack], [bx, 0.04, botBack], [tx, H, topBack], [-tx, H, topBack]);
+  panel([-N, H, 0], [N, H, 0], [tx, H, topBack], [-tx, H, topBack]);
+  for (const s of [-1, 1]) panel([s * N, 0.04, 0], [s * bx, 0.04, botBack], [s * tx, H, topBack], [s * N, H, 0]);
+  return { group: net, ripple };
 }
 
 export function buildRink(scene, renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(arenaLight(), 0.012, 0.1, 100).texture;
+  scene.environment = pmrem.fromScene(arenaLight(), 0.008, 0.1, 100).texture;
   scene.environmentIntensity = 0.62;
-  scene.background = new THREE.Color(0x07090d);
 
   const rink = new THREE.Group(); scene.add(rink); // origin: middle of the goal line
+  rink.add(...buildIce());
+  const net = buildNet(); rink.add(net.group);
 
-  const W = HALF * 2, L = FAR - BACK, std = (color, roughness = 0.5) => new THREE.MeshStandardMaterial({ color, roughness });
-  const mirror = new Reflector(new THREE.PlaneGeometry(W, L), { textureWidth: 1024, textureHeight: 576, color: 0x9fb0bb });
-  mirror.rotation.x = -Math.PI / 2; mirror.position.set(0, -0.004, BACK + L / 2); rink.add(mirror);
-  const ice = new THREE.Mesh(new THREE.PlaneGeometry(W, L), new THREE.MeshStandardMaterial({ map: iceTexture(), roughness: 0.42, transparent: true, opacity: 0.86 }));
-  ice.rotation.x = -Math.PI / 2; ice.position.set(0, 0, BACK + L / 2); ice.receiveShadow = true; rink.add(ice);
+  // Everything behind the play.
+  const arena = new THREE.Group(), std = (color, roughness = 0.5, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness }); rink.add(arena);
+  const stands = buildStands(); arena.add(stands.group);
+  arena.add(wall(0, 0.2, 0, 1.12, ADS, new THREE.MeshPhysicalMaterial({ map: boardTexture(), roughness: 0.4, clearcoat: 0.6, clearcoatRoughness: 0.12 })));
+  arena.add(wall(-0.012, 0, -0.012, 0.2, 1, std(0xb8860f, 0.45)), wall(-0.02, 1.10, -0.02, 1.16, 1, std(0x06502b, 0.35)), wall(-0.02, 1.16, 0.12, 1.16, 1, std(0x0a6a3a, 0.35)), wall(0.13, 1.16, 0.6, 0.25, 1, std(0x07090d)));
+  const pane = wall(0.06, 1.16, 0.06, 3.5, 2.44, new THREE.MeshBasicMaterial({ map: glassTexture(), color: new THREE.Color(0.55, 0.62, 0.7), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); pane.renderOrder = 2; arena.add(pane);
+  const edge = wall(0.05, 3.48, 0.07, 3.5, 1, new THREE.MeshBasicMaterial({ color: 0x7fa6b8 })); arena.add(edge);
+  const at = along(0.06, 1.22), posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.022, 2.34, 0.05), std(0xc3cad0, 0.28, 0.9), at.length);
+  at.forEach(([x, z, a], i) => posts.setMatrixAt(i, new THREE.Matrix4().makeRotationY(a).setPosition(x, 2.33, z))); posts.frustumCulled = false; arena.add(posts);
+  // Goal lights behind the glass.
+  const bulb = new THREE.MeshBasicMaterial({ color: 0x3a0406 }), beacons = [-1.35, 1.35].map((x) => {
+    const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.10, 6, 20), bulb); b.position.set(x, 1.80, BACK - 0.32); arena.add(b);
+    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.7, 20), std(0x15181d, 0.4)); stand.position.set(x, 1.34, BACK - 0.32); arena.add(stand);
+    const l = new THREE.PointLight(0xff1a12, 0, 9); l.position.set(x, 2.0, BACK + 0.5); rink.add(l); return l;
+  });
+  arena.traverse((o) => o.layers.set(ARENA));
 
-  const tiled = (t) => { t.wrapS = THREE.RepeatWrapping; return t; };
-  rink.add(wall(0, 0.2, 0, 1.12, 12, new THREE.MeshPhysicalMaterial({ map: tiled(boardTexture()), color: 0xb9c2c9, roughness: 0.35, clearcoat: 0.5, clearcoatRoughness: 0.15 })));
-  rink.add(wall(-0.012, 0, -0.012, 0.2, 1, std(0x9c7a22, 0.45)), wall(-0.02, 1.10, -0.02, 1.15, 1, std(0x1c3f73, 0.4)), wall(-0.02, 1.15, 0.12, 1.15, 1, std(0x1c3f73, 0.4)));
-  rink.add(wall(0.06, 1.15, 0.06, 3.5, 1, new THREE.MeshStandardMaterial({ color: 0xbfd8e2, transparent: true, opacity: 0.07, roughness: 0.05, depthWrite: false })));
-  const line = boardLine(0.06), posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.03, 2.4, 0.03), std(0x9aa3a9, 0.3), Math.floor(line.at(-1)[2] / 1.22));
-  for (let i = 0, k = 1; i < posts.count; i++) {
-    const d = (i + 0.5) * 1.22; while (line[k][2] < d) k++;
-    const u = (d - line[k - 1][2]) / (line[k][2] - line[k - 1][2]), at = (j) => line[k - 1][j] + (line[k][j] - line[k - 1][j]) * u;
-    posts.setMatrixAt(i, new THREE.Matrix4().makeTranslation(at(0), 2.35, at(1)));
-  }
-  rink.add(posts, wall(1.6, 0.7, 2.6, 7.2, 13, new THREE.MeshBasicMaterial({ map: tiled(crowdTexture()) })), wall(0.13, 1.1, 1.6, 0.7, 1, new THREE.MeshBasicMaterial({ color: 0x0b0d12 })));
-
-  // Net frame and mesh. Pipe centres sit one radius outside the 6 x 4 ft opening.
-  const net = new THREE.Group(); rink.add(net);
-  const red = new THREE.MeshStandardMaterial({ color: 0x9c1019, roughness: 0.38 });
-  const r = NET.post, N = NET.halfW + r, H = NET.h + r, topBack = -0.5, botBack = -1.0;
-  const pipe = (pts, rad, m = red) => { const p = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, 'catmullrom', 0.02), 80, rad, 14), m); p.castShadow = true; net.add(p); };
-  pipe([[-N, 0, 0], [-N, H - 0.02, 0], [-N + 0.02, H, 0], [N - 0.02, H, 0], [N, H - 0.02, 0], [N, 0, 0]], r);
-  const white = std(0xe8ebec, 0.4);
-  pipe([[-N, 0.02, 0], [-N * 0.95, 0.02, botBack * 0.6], [-N * 0.6, 0.02, botBack], [N * 0.6, 0.02, botBack], [N * 0.95, 0.02, botBack * 0.6], [N, 0.02, 0]], 0.022, white);
-  pipe([[-N, H, 0], [-N * 0.92, H, topBack * 0.8], [-N * 0.75, H, topBack], [N * 0.75, H, topBack], [N * 0.92, H, topBack * 0.8], [N, H, 0]], 0.014, white);
-  const cord = paint(64, 64, (g) => { g.strokeStyle = '#fff'; g.lineWidth = 3.6; g.beginPath(); g.moveTo(0, 32); g.lineTo(32, 0); g.lineTo(64, 32); g.lineTo(32, 64); g.closePath(); g.stroke(); });
-  cord.wrapS = cord.wrapT = THREE.RepeatWrapping;
-  const mesh = new THREE.MeshStandardMaterial({ map: cord, transparent: true, side: THREE.DoubleSide, roughness: 0.9, depthWrite: false, opacity: 0.85 });
-  const panel = (a, b, c, d) => { // corners in order around the quad
-    const g = new THREE.BufferGeometry(), q = [a, b, c, d].map((p) => new THREE.Vector3(...p));
-    const u = q[0].distanceTo(q[1]) / 0.055, v = q[1].distanceTo(q[2]) / 0.055;
-    g.setAttribute('position', new THREE.Float32BufferAttribute(q.flatMap((p) => p.toArray()), 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, u, 0, u, v, 0, v], 2));
-    g.setIndex([0, 1, 2, 0, 2, 3]); g.computeVertexNormals(); net.add(new THREE.Mesh(g, mesh));
+  // Lights: one hard key above and in front, cool light from behind on both sides to draw a bright edge
+  // round the players, and a little fill. The ice and stands do the rest through the environment.
+  const sun = (color, power, from, to = [0, 0.4, 0.6]) => { const l = new THREE.DirectionalLight(color, power); l.position.set(...from); l.target.position.set(...to); l.layers.enable(ARENA); rink.add(l, l.target); return l; };
+  const key = sun(0xfff4e4, 3.6, [-3.2, 7.5, 7.5]);
+  key.castShadow = true; key.shadow.mapSize.set(4096, 4096); key.shadow.radius = 4; key.shadow.normalBias = 0.015; key.shadow.bias = -0.0002;
+  Object.assign(key.shadow.camera, { left: -3.5, right: 3.5, top: 4.5, bottom: -4.5, near: 1, far: 18 });
+  sun(0xcfe2ff, 3.6, [6.5, 6, -6]); sun(0xe4eeff, 2.8, [-7, 6, -5]); sun(0xe6f0ff, 1.5, [4.5, 3.6, 9]);
+  let excite = 0;
+  return {
+    group: rink, net,
+    /** A goal: v is the strength of the flashing light. */
+    setLamp(v) { bulb.color.setRGB(0.05 + v * 9, 0.004 + v * 0.10, 0.005 + v * 0.08); for (const l of beacons) l.intensity = v * 26; stands.uniforms.beacon.value.setRGB(v * 0.35, v * 0.02, v * 0.02); },
+    hitNet(p) { net.ripple.hit.value.copy(p); net.ripple.since.value = 0; },
+    cheer() { this.cheering = 4.2; },
+    update(time, dt) {
+      this.cheering = Math.max(0, (this.cheering || 0) - dt); excite += ((this.cheering > 0 ? 1 : 0) - excite) * Math.min(1, dt * (this.cheering > 0 ? 5 : 1.4));
+      stands.uniforms.time.value = time % 1000; stands.uniforms.excite.value = excite; stands.update(time, excite); net.ripple.since.value += dt;
+    },
   };
-  const tx = N * 0.75, bx = N * 0.6;
-  panel([-bx, 0, botBack], [bx, 0, botBack], [tx, H, topBack], [-tx, H, topBack]);
-  panel([-N, H, 0], [N, H, 0], [tx, H, topBack], [-tx, H, topBack]);
-  for (const s of [-1, 1]) panel([s * N, 0, 0], [s * bx, 0, botBack], [s * tx, H, topBack], [s * N, H, 0]);
-
-  // Rink lights.
-    const key = new THREE.DirectionalLight(0xfff7ec, 2.3);
-  key.position.set(-1.8, 7, 4.2); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 5; key.shadow.normalBias = 0.02;
-  Object.assign(key.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3, near: 1, far: 14 });
-  rink.add(key, key.target); key.target.position.set(0, 0.4, 0);
-  const fill = new THREE.DirectionalLight(0xe6f0ff, 0.9); fill.position.set(3.4, 6, 2.0); rink.add(fill, fill.target);
-  const front = new THREE.DirectionalLight(0xf4f8ff, 1.0); front.position.set(-1, 6, 10); rink.add(front, front.target);
-  const lamp = new THREE.PointLight(0xff2018, 0, 7); lamp.position.set(0, 2.1, BACK + 0.4); rink.add(lamp);
-  return { group: rink, setLamp(v) { lamp.intensity = v * 14; } };
 }

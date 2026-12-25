@@ -10,7 +10,7 @@ real cameras yet; expect to tune settings with clips from your space.
 ## Try it now (no hardware)
 
 Needs [Python 3.10+](https://www.python.org/downloads/) and Chrome or Edge.
-The detailed goalie needs a computer with a real graphics card for smooth motion.
+The arena needs a computer with a real graphics card. On a slow one the picture gets softer to stay smooth.
 
     pip install -r requirements.txt
     python -m snapshot              # mouse: hold to charge, aim, release
@@ -141,7 +141,12 @@ Recalibrate whenever a camera, the projector or the tarp moves.
 |---|---|
 | `game/sim.js` | Physics, goalie, scoring |
 | `game/goalie.js`, `rig.js`, `assets/` | The goalie: animation, skeleton, models |
-| `game/rink.js`, `main.js` | Arena; game loop and stats |
+| `game/main.js` | Game loop and stats |
+| `game/rink.js` | Arena: stands, net and lights |
+| `game/boards.js`, `ice.js`, `crowd.js` | Boards and glass; ice and its reflections; fans. Edit `SPONSORS` in `boards.js` to put your own names on the boards |
+| `game/post.js` | The "TV camera": background blur, contact shadows, glow and colour |
+| `game/assets/knights.png` | The team logo, used on the sweaters, gear, boards, puck and score panels |
+| `game/effects.js` | Puck, its motion blur, and ice spray |
 | `tools/build_goalie.py` | Builds the goalie and the teammate. Edit its colours to match your team |
 | `tools/check_outline.cjs` | Checks that the visible goalie matches the scoring |
 | `game/players.js`, `snapshot/players.py` | Players screen; saved shots and records |

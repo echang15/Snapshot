@@ -1,6 +1,6 @@
 """Builds game/assets/goalie.glb: sculpted gear, a cloth-simulated jersey and painted materials.
 
-    pip install bpy scikit-image opencv-python-headless
+    pip install bpy scikit-image opencv-python-headless pillow
     python tools/build_goalie.py [part ...]      # no parts = everything
 
 Each piece is a signed distance field (negative inside) turned into a mesh. Axes match the game:
@@ -14,6 +14,7 @@ from pathlib import Path
 import bpy
 import cv2
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 from skimage.measure import marching_cubes
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,7 +23,7 @@ import { poseAt } from './game/sim.js'; import { skeleton } from './game/rig.js'
 console.log(JSON.stringify(skeleton(poseAt(null, { x: 0, gloveY: 0, blockerY: 0 }, 0))));"""],
     cwd=ROOT, capture_output=True, text=True, check=True).stdout)
 RNG = np.random.default_rng(4)
-NAVY, WHITE, RED, BLACK = (20, 38, 80), (240, 240, 237), (150, 20, 32), (20, 21, 24)
+GREEN, WHITE, GOLD, BLACK = (4, 100, 52), (250, 250, 249), (254, 184, 28), (22, 23, 25)  # the Delaware Knights' colours
 
 
 # ---- Distance fields. Points are arrays (..., 3).
@@ -77,7 +78,18 @@ def turn(p, c, axis, deg):
     return out + c
 
 
-# ---- Painting. A Sheet is a front-projected canvas: colour, height (mm) and roughness.
+# ---- Painting. Lettering uses the first of these fonts the computer has.
+FONTS = ["ariblk.ttf", "Arial Black.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"]
+
+
+def load_font(name):
+    try:
+        return ImageFont.truetype(name, 200)
+    except OSError:
+        return None
+
+
+# A Sheet is a front-projected canvas: colour, height (mm) and roughness.
 def noise(shape, cell, octaves=3):
     out, amp = np.zeros(shape, np.float32), 1.0
     for _ in range(octaves):
@@ -120,6 +132,37 @@ class Sheet:
         self.height += depth * cv2.GaussianBlur(m, (0, 0), max(0.6, width * self.k * 0.35))
         if color is not None:
             self.color = self.color * (1 - alpha * m[..., None]) + np.array(color, np.float32) * alpha * m[..., None]
+
+    def text(self, words, at, height, color, turn=0, slant=0.2, raised=0.4, rough=None, outline=None):
+        """Bold lettering centred on `at`, `height` metres tall, turned by `turn` degrees."""
+        size = 200
+        f = next((f for f in map(load_font, FONTS) if f), None)
+        if f is None:
+            return
+        x0, y0, x1, y1 = f.getbbox(words)
+        img = Image.new("L", (x1 - x0 + 80, y1 - y0 + 80))
+        ImageDraw.Draw(img).text((40 - x0, 40 - y0), words, 255, f)
+        a, (h, w), k = np.array(img), (y1 - y0 + 80, x1 - x0 + 80), height * self.k / (y1 - y0)
+        c, n = self.pts([at])[0], np.radians(-turn)
+        m = np.array([[np.cos(n), -np.sin(n)], [np.sin(n), np.cos(n)]]) @ np.array([[1, -slant], [0, 1]]) * k
+        m = np.concatenate([m, (c - m @ [w / 2, h / 2])[:, None]], 1)
+        if outline is not None:
+            grown = cv2.dilate(a, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (33, 33)))
+            self.fill(cv2.warpAffine(grown, m, self.shape[::-1], flags=cv2.INTER_AREA) / 255.0, outline, raised, rough)
+        self.fill(cv2.warpAffine(a, m, self.shape[::-1], flags=cv2.INTER_AREA) / 255.0, color, raised, rough)
+
+    def decal(self, at, height, raised=0.5):
+        """The team logo, centred on `at`."""
+        a = cv2.imread(str(ROOT / "game" / "assets" / "knights.png"), cv2.IMREAD_UNCHANGED).astype(np.float32)
+        k = height * self.k / a.shape[0]
+        a[..., :3] *= a[..., 3:] / 255
+        a = cv2.resize(a, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        c = self.pts([at])[0]
+        a = cv2.warpAffine(a, np.float32([[1, 0, c[0] - a.shape[1] / 2], [0, 1, c[1] - a.shape[0] / 2]]), self.shape[::-1])
+        m = a[..., 3:] / 255
+        self.color = self.color * (1 - m) + a[..., 2::-1]
+        self.height += raised * m[..., 0]
+        self.rough = self.rough * (1 - m[..., 0]) + 0.55 * m[..., 0]
 
     def seam(self, pts):
         """A sewn joint: a groove with a row of stitches."""
@@ -298,22 +341,26 @@ def pad(side):
         calf = tube(p, (0, -0.33, -0.075), (0, 0.27, -0.10), 0.052, 0.075)
         return join(d, calf, 0.03)
 
-    c = Sheet(-0.18, 0.18, -0.45, 0.45, 1536, WHITE, 0.46)
+    c = Sheet(-0.18, 0.18, -0.45, 0.45, 2048, WHITE, 0.40)
     X = lambda pts: [(s * x, y) for x, y in pts]
-    c.fill(X([(0.075, -0.5), (0.2, -0.5), (0.2, 0.5), (0.075, 0.5)]), NAVY, 0, 0.42)
-    c.fill(X([(-0.2, 0.20), (0.08, 0.06), (0.08, -0.05), (-0.2, 0.09)]), NAVY, 0.5, 0.42)
-    c.fill(X([(-0.2, 0.075), (0.08, -0.065), (0.08, -0.09), (-0.2, 0.05)]), RED, 0.5, 0.42)
-    c.fill(X([(-0.2, -0.22), (0.08, -0.30), (0.08, -0.5), (-0.2, -0.5)]), NAVY, 0.5, 0.42)
-    c.fill(X([(-0.2, -0.195), (0.08, -0.275), (0.08, -0.29), (-0.2, -0.21)]), RED, 0.5, 0.42)
-    for line in ([(-0.2, 0.20), (0.08, 0.06)], [(-0.2, 0.05), (0.08, -0.09)], [(-0.2, -0.195), (0.08, -0.275)],
-                 [(0.075, -0.45), (0.075, 0.45)], [(-0.104, -0.45), (-0.104, 0.45)], [(-0.2, 0.33), (0.2, 0.33)]):
+    c.fill(X([(0.075, -0.5), (0.2, -0.5), (0.2, 0.5), (0.075, 0.5)]), GREEN, 0, 0.36)
+    # A swept panel up the shin with a gold edge, and a green toe.
+    c.fill(X([(-0.2, 0.085), (0.08, -0.02), (0.08, -0.30), (0.02, -0.20), (-0.06, -0.07), (-0.2, 0.015)]), GREEN, 0.6, 0.36)
+    c.fill(X([(-0.2, 0.002), (-0.066, -0.083), (0.014, -0.213), (0.08, -0.325), (0.08, -0.355), (0.0, -0.225), (-0.078, -0.103), (-0.2, -0.026)]), GOLD, 0.6, 0.36)
+    c.fill(X([(-0.2, -0.315), (0.08, -0.365), (0.08, -0.5), (-0.2, -0.5)]), GREEN, 0.6, 0.36)
+    c.fill(X([(-0.2, -0.290), (0.08, -0.340), (0.08, -0.352), (-0.2, -0.302)]), GOLD, 0.4, 0.36)
+    c.fill(X([(-0.2, 0.345), (0.08, 0.345), (0.08, 0.357), (-0.2, 0.357)]), GOLD, 0.4, 0.36)
+    c.text("KNIGHTS", (s * 0.108, 0.02), 0.026, WHITE, 90, 0.15, 0.4, 0.36)
+    c.decal((-s * 0.015, 0.292), 0.078)
+    for line in ([(-0.2, 0.085), (0.08, -0.02)], [(-0.2, -0.026), (-0.078, -0.103), (0.0, -0.225), (0.08, -0.355)], [(-0.2, -0.290), (0.08, -0.340)],
+                 [(0.075, -0.45), (0.075, 0.45)], [(-0.104, -0.45), (-0.104, 0.45)], [(-0.2, 0.345), (0.08, 0.345)]):
         c.seam(X(line))
     for y0 in (0.115, 0.175, 0.235, -0.265):  # shade the breaks between the rolls
         g = np.exp(-((c.Y - y0 - 0.12 * np.abs(c.X)) / 0.006) ** 2)
-        c.color *= (1 - 0.22 * g)[..., None]
-    c.leather(0.02, 0.9)
-    c.scan("leather_white", 0.30, 0.8)
-    c.wear(55, 0.06)
+        c.color *= (1 - 0.30 * g)[..., None]
+    c.leather(0.02, 0.35)
+    c.scan("leather_white", 0.24, 0.55)
+    c.wear(26, 0.012)
     name = "padLeft" if s < 0 else "padRight"
     face = surface(name + "Face", field, (-0.18, -0.45, -0.19), (0.18, 0.45, 0.10), 0.0035, material(name, c, coat=0.12), c, 32000, 0.06)
 
@@ -364,30 +411,36 @@ def glove():
             u = i / 5
             c = np.array([-0.052, 0.085, -0.055]) * (1 - u) + np.array([-0.082, 0.160, 0.012]) * u
             out += [tube(q, c, c + [0.050, 0.012 - 0.03 * u, 0.012], 0.0042), tube(q, c, c + [-0.044, -0.022, 0.012], 0.0042)]
+        for k in (-0.030, 0.026):  # cross-laces that turn the T into a web
+            out.append(tube(q, (-0.052 + k, 0.085 - 0.012 * np.sign(k) * (k < 0), -0.046), (-0.082 + k, 0.158 - abs(k) * 0.35, 0.020), 0.0042))
         return np.min(out, 0)
 
-    c = Sheet(-0.21, 0.21, -0.23, 0.21, 1024, (34, 35, 40), 0.80)
+    c = Sheet(-0.21, 0.21, -0.23, 0.21, 1536, (226, 226, 222), 0.62)
     r = np.radians(18)
     qx, qy = np.cos(r) * c.X - np.sin(r) * c.Y, np.sin(r) * c.X + np.cos(r) * c.Y
     c.fill(qy < -0.080, WHITE, 0.4, 0.45)
-    c.fill((qy < -0.098) & (qy > -0.124), NAVY, 0.3, 0.42)
-    c.fill((qy < -0.130) & (qy > -0.140), RED, 0.3, 0.42)
-    c.fill((qx < -0.088) & (qy > -0.080), NAVY, 0.4, 0.45)
+    c.fill((qy < -0.098) & (qy > -0.124), GREEN, 0.3, 0.42)
+    c.fill((qy < -0.130) & (qy > -0.140), GOLD, 0.3, 0.42)
+    c.fill((qx < -0.088) & (qy > -0.080), GREEN, 0.4, 0.45)
+    far = np.hypot(qx / 0.131, (qy - 0.018) / 0.140)
+    c.fill((far > 0.80) & (qy > -0.080) & (qx >= -0.088), GREEN, 0.5, 0.45)
+    c.fill((far > 0.755) & (far < 0.80) & (qy > -0.080) & (qx >= -0.088), GOLD, 0.4, 0.45)
     back = lambda pts: [(np.cos(-r) * x - np.sin(-r) * y, np.sin(-r) * x + np.cos(-r) * y) for x, y in pts]
     for l in ([(-0.2, -0.080), (0.2, -0.080)], [(-0.2, -0.127), (0.2, -0.127)], [(-0.088, -0.08), (-0.088, 0.2)]):
         c.seam(back(l))
     t = np.linspace(0, 2 * np.pi, 60)
     for k in (0.55, 0.78):
         c.seam(back(np.stack([0.131 * k * np.cos(t), 0.140 * k * np.sin(t) + 0.018], 1).tolist()))
-    palm = np.exp(-(((qx - 0.01) / 0.07) ** 2 + ((qy - 0.02) / 0.075) ** 2))  # worn, lighter pocket
-    c.color = c.color + 26 * palm[..., None]
-    c.leather(0.02, 1.0)
-    c.scan("fabric_leather_01", 0.16, 0.9)
-    c.wear(14, 0.06)
+    c.text("KNIGHTS", back([(0.0, -0.111)])[0], 0.015, WHITE, -18, 0.15, 0.3, 0.42)
+    palm = np.exp(-(((qx - 0.01) / 0.06) ** 2 + ((qy - 0.02) / 0.065) ** 2) ** 1.5)  # rubber-stained where pucks land
+    c.color *= (1 - (0.36 * palm * np.clip(0.8 + 0.25 * noise(c.shape, 0.02 * c.k, 3), 0, 1.3))[..., None])
+    c.leather(0.02, 0.8)
+    c.scan("fabric_leather_01", 0.16, 0.6)
+    c.wear(20, 0.02)
     lo, hi = (-0.20, -0.22, -0.15), (0.20, 0.20, 0.07)
-    return combine("glove", [surface("gloveShell", shell, lo, hi, 0.003, material("gloveShell", c, coat=0.08), c, 32000, 0.09),
-                             surface("gloveBinding", binding, lo, hi, 0.0035, material("gloveBinding", color=(212, 212, 208), rough=0.5), None, 9000),
-                             surface("gloveLaces", laces, lo, hi, 0.0025, material("gloveLaces", color=(196, 194, 186), rough=0.8), None, 9000)])
+    return combine("glove", [surface("gloveShell", shell, lo, hi, 0.003, material("gloveShell", c, shine=0.35), c, 32000, 0.09),
+                             surface("gloveBinding", binding, lo, hi, 0.0035, material("gloveBinding", color=BLACK, rough=0.42), None, 9000),
+                             surface("gloveLaces", laces, lo, hi, 0.0025, material("gloveLaces", color=(238, 238, 234), rough=0.75), None, 9000)])
 
 
 def blocker():
@@ -405,15 +458,17 @@ def blocker():
             d = join(d, path(p, [(0.045, y, -0.045), (0.066, y - 0.004, -0.010), (0.045, y - 0.006, 0.010)], 0.0135), 0.006)
         return join(d, tube(p, (0, 0.05, -0.045), (0.015, 0.17, -0.055), 0.050, 0.064), 0.03)
 
-    c = Sheet(-0.12, 0.12, -0.21, 0.21, 1024, WHITE, 0.46)
-    c.fill([(-0.2, 0.21), (0.2, 0.21), (0.2, 0.06), (-0.2, 0.135)], NAVY, 0.5, 0.42)
-    c.fill([(-0.2, 0.125), (0.2, 0.05), (0.2, 0.034), (-0.2, 0.109)], RED, 0.5, 0.42)
-    c.fill([(-0.2, -0.108), (0.2, -0.108), (0.2, -0.3), (-0.2, -0.3)], NAVY, 0.5, 0.42)
+    c = Sheet(-0.12, 0.12, -0.21, 0.21, 1536, WHITE, 0.40)
+    c.fill([(-0.2, 0.21), (0.2, 0.21), (0.2, 0.06), (-0.2, 0.135)], GREEN, 0.5, 0.42)
+    c.fill([(-0.2, 0.125), (0.2, 0.05), (0.2, 0.034), (-0.2, 0.109)], GOLD, 0.5, 0.42)
+    c.fill([(-0.2, -0.108), (0.2, -0.108), (0.2, -0.3), (-0.2, -0.3)], GREEN, 0.5, 0.42)
     for l in ([(-0.2, 0.135), (0.2, 0.06)], [(-0.2, 0.109), (0.2, 0.034)], [(-0.2, -0.106), (0.2, -0.106)], [(-0.088, -0.2), (-0.088, 0.2)], [(0.088, -0.2), (0.088, 0.2)]):
         c.seam(l)
-    c.leather(0.02, 0.8)
-    c.scan("leather_white", 0.30, 0.8)
-    c.wear(22, 0.06)
+    c.text("KNIGHTS", (0, -0.150), 0.021, WHITE, 0, 0.15, 0.4, 0.36)
+    c.decal((0, -0.026), 0.120)
+    c.leather(0.02, 0.35)
+    c.scan("leather_white", 0.24, 0.55)
+    c.wear(16, 0.012)
     return combine("blocker", [surface("blockerBoard", board, (-0.12, -0.21, -0.03), (0.12, 0.21, 0.07), 0.003, material("blockerBoard", c, coat=0.12), c, 22000),
                                surface("blockerHand", hand, (-0.09, -0.09, -0.14), (0.10, 0.25, 0.04), 0.004, material("blockerHand", color=(24, 27, 36), rough=0.6), None, 9000)])
 
@@ -425,14 +480,15 @@ def stick():
         d = join(d, box(p, (0, 0.70, 0), (0.024, 0.10, 0.0125), 0.007), 0.05)
         return join(d, box(p, (0, 1.05, 0), (0.0155, 0.33, 0.0115), 0.005), 0.012)
 
-    c = Sheet(-0.08, 0.08, 0.0, 1.42, 1536, (222, 222, 217), 0.38)
-    c.fill([(-0.1, 0.17), (0.1, 0.25), (0.1, 0.42), (-0.1, 0.34)], NAVY, 0, 0.32)
-    c.fill([(-0.1, 0.355), (0.1, 0.435), (0.1, 0.46), (-0.1, 0.38)], RED, 0, 0.32)
+    c = Sheet(-0.08, 0.08, 0.0, 1.42, 2048, (244, 244, 241), 0.30)
+    c.fill([(-0.1, 0.17), (0.1, 0.25), (0.1, 0.42), (-0.1, 0.34)], GREEN, 0, 0.32)
+    c.fill([(-0.1, 0.355), (0.1, 0.435), (0.1, 0.46), (-0.1, 0.38)], GOLD, 0, 0.32)
+    c.text("KNIGHTS", (0, 0.545), 0.034, GREEN, 90, 0.15, 0.0, 0.3)
     c.fill([(-0.1, 0.66), (0.1, 0.66), (0.1, 0.80), (-0.1, 0.80)], (28, 28, 30), 0.4, 0.85)
     for i in range(16):
         c.line([(-0.1, 1.24 + i * 0.011), (0.1, 1.25 + i * 0.011)], 0.0025, -0.5)
     c.fill([(-0.1, 1.24), (0.1, 1.25), (0.1, 1.5), (-0.1, 1.5)], (224, 223, 218), 0.3, 0.85)
-    c.wear(30, 0.06)
+    c.wear(26, 0.015)
     return combine("stick", [surface("stickShaft", shaft, (-0.06, 0.02, -0.03), (0.06, 1.41, 0.03), 0.003, material("stickShaft", c, coat=0.3), c, 12000)])
 
 
@@ -455,6 +511,35 @@ def blade():
     snow = np.clip(1.2 - (c.Y / 0.022), 0, 1) * np.clip(noise(c.shape, 14, 3) * 0.5 + 0.45, 0, 1)
     c.color = c.color * (1 - snow[..., None] * 0.7) + 205 * 0.7 * snow[..., None]
     return combine("blade", [surface("bladeTape", field, (-0.04, -0.01, -0.03), (0.41, 0.10, 0.07), 0.003, material("bladeTape", c), c, 12000)])
+
+
+def face(p):
+    """A head, seen from the front. Origin at the head joint."""
+    d = join(ball(p, (0, 0.020, -0.035), (0.076, 0.105, 0.095)), ball(p, (0, -0.055, -0.010), (0.052, 0.052, 0.062)), 0.05)
+    d = join(d, tube(p, (0, 0.022, 0.052), (0, -0.018, 0.074), 0.009, 0.014), 0.014)  # nose
+    d = join(d, tube(p, (-0.045, 0.040, 0.042), (0.045, 0.040, 0.042), 0.011), 0.020)  # brow
+    for s in (-1, 1):
+        d = cut(d, ball(p, (s * 0.031, 0.017, 0.066), (0.019, 0.012, 0.020)), 0.012)
+        d = join(d, ball(p, (s * 0.030, 0.017, 0.040), 0.0125), 0.002)
+        d = join(d, ball(p, (s * 0.044, -0.018, 0.026), (0.020, 0.016, 0.020)), 0.02)
+    return join(d, tube(p, (0, -0.06, -0.05), (0, -0.16, -0.075), 0.058), 0.03)
+
+
+def face_sheet(beard=False):
+    f = Sheet(-0.09, 0.09, -0.17, 0.14, 1024, (196, 146, 122), 0.55)
+    red = np.exp(-(((np.abs(f.X) - 0.042) / 0.02) ** 2 + ((f.Y + 0.018) / 0.018) ** 2)) + np.exp(-((f.X / 0.012) ** 2 + ((f.Y + 0.016) / 0.012) ** 2))
+    f.color += red[..., None] * np.array((14, -20, -18))
+    f.fill(np.exp(-((f.X / 0.021) ** 2 + ((f.Y + 0.046) / 0.0065) ** 2) ** 2), (158, 92, 84))
+    f.color *= (1 - (0.62 if beard else 0.35) * np.clip((-0.045 - f.Y) / 0.03, 0, 1) * np.clip(noise(f.shape, 2, 2) * 0.3 + 0.7, 0, 1))[..., None]  # stubble
+    for s in (-1, 1):
+        ex, ey = f.X - s * 0.0305, f.Y - 0.017
+        f.fill(1.0 * ((ex / 0.0125) ** 2 + (ey / 0.0042) ** 2 < 1), (222, 216, 208), 0, 0.15)
+        f.fill(1.0 * ((ex ** 2 + ey ** 2 < 0.0052 ** 2) & (np.abs(ey) < 0.0041)), (62, 78, 92), 0, 0.1)
+        f.fill(1.0 * (ex ** 2 + ey ** 2 < 0.0024 ** 2), (8, 8, 9), 0, 0.1)
+        f.line([(s * 0.018, 0.0235), (s * 0.031, 0.0255), (s * 0.043, 0.0215)], 0.0025, 0, (52, 34, 28), 0.8)
+        f.line([(s * 0.013, 0.037), (s * 0.032, 0.043), (s * 0.050, 0.038)], 0.007, 0.3, (72, 48, 34), 0.75)
+    f.height += 0.08 * noise(f.shape, 3, 2)
+    return f
 
 
 def mask():
@@ -494,40 +579,22 @@ def mask():
         bars.append(path(p, np.stack([ex, ey, front(ex, ey) + 0.006], 1), 0.0034))
         return np.min(bars, 0)
 
-    def face(p):
-        d = join(ball(p, (0, 0.020, -0.035), (0.076, 0.105, 0.095)), ball(p, (0, -0.055, -0.010), (0.052, 0.052, 0.062)), 0.05)
-        d = join(d, tube(p, (0, 0.022, 0.052), (0, -0.018, 0.074), 0.009, 0.014), 0.014)  # nose
-        d = join(d, tube(p, (-0.045, 0.040, 0.042), (0.045, 0.040, 0.042), 0.011), 0.020)  # brow
-        for s in (-1, 1):
-            d = cut(d, ball(p, (s * 0.031, 0.017, 0.066), (0.019, 0.012, 0.020)), 0.012)
-            d = join(d, ball(p, (s * 0.030, 0.017, 0.040), 0.0125), 0.002)
-            d = join(d, ball(p, (s * 0.044, -0.018, 0.026), (0.020, 0.016, 0.020)), 0.02)
-        return join(d, tube(p, (0, -0.06, -0.05), (0, -0.16, -0.075), 0.058), 0.03)
-
-    c = Sheet(-0.14, 0.14, -0.17, 0.18, 1024, NAVY, 0.30)
+    c = Sheet(-0.14, 0.14, -0.17, 0.18, 1024, GREEN, 0.30)
     for s in (-1, 1):
         X = lambda pts: [(s * x, y) for x, y in pts]
         c.fill(X([(0.012, 0.2), (0.034, 0.2), (0.030, 0.075), (0.098, 0.030), (0.105, 0.052), (0.052, 0.090), (0.055, 0.2)]), WHITE, 0.1)
-        c.fill(X([(0.060, 0.2), (0.058, 0.095), (0.112, 0.060), (0.116, 0.074), (0.070, 0.104), (0.072, 0.2)]), RED, 0.1)
+        c.fill(X([(0.060, 0.2), (0.058, 0.095), (0.112, 0.060), (0.116, 0.074), (0.070, 0.104), (0.072, 0.2)]), GOLD, 0.1)
         c.fill(X([(0.0, -0.060), (0.06, -0.050), (0.108, 0.0), (0.112, -0.028), (0.066, -0.078), (0.0, -0.088)]), WHITE, 0.1)
-        c.fill(X([(0.0, -0.094), (0.064, -0.084), (0.112, -0.036), (0.112, -0.050), (0.066, -0.098), (0.0, -0.108)]), RED, 0.1)
-    fleck = np.clip(noise(c.shape, 2, 1), 0, 2)[..., None]
-    c.color = c.color + 5 * fleck
-    c.wear(24, 0.03)
+        c.fill(X([(0.0, -0.094), (0.064, -0.084), (0.112, -0.036), (0.112, -0.050), (0.066, -0.098), (0.0, -0.108)]), GOLD, 0.1)
+    # Airbrushed: the green lightens toward the brow, with metal flake and gold pinstripes.
+    base = np.clip(1 - np.abs(c.color - np.array(GREEN)).sum(-1) / 60, 0, 1)
+    glow = np.exp(-((c.Y - 0.10) / 0.06) ** 2) + 0.7 * np.exp(-((np.abs(c.X) - 0.10) / 0.03) ** 2) * np.exp(-((c.Y + 0.01) / 0.05) ** 2)
+    c.color = c.color + (base * glow)[..., None] * np.array((26, 84, 30), np.float32)
+    c.color = c.color + (base * 16 * np.clip(noise(c.shape, 2, 1), 0, 2))[..., None] * np.array((0.8, 1.1, 0.6), np.float32)
+    c.text("31", (0, 0.128), 0.026, WHITE, 0, 0.1, 0.0, 0.3)
+    c.wear(12, 0.0)
 
-    f = Sheet(-0.09, 0.09, -0.17, 0.14, 768, (196, 146, 122), 0.55)
-    red = np.exp(-(((np.abs(f.X) - 0.042) / 0.02) ** 2 + ((f.Y + 0.018) / 0.018) ** 2)) + np.exp(-((f.X / 0.012) ** 2 + ((f.Y + 0.016) / 0.012) ** 2))
-    f.color += red[..., None] * np.array((14, -20, -18))
-    f.fill(np.exp(-((f.X / 0.021) ** 2 + ((f.Y + 0.046) / 0.0065) ** 2) ** 2), (158, 92, 84))
-    f.color *= (1 - 0.35 * np.clip((-0.045 - f.Y) / 0.03, 0, 1) * np.clip(noise(f.shape, 2, 2) * 0.3 + 0.7, 0, 1))[..., None]  # stubble
-    for s in (-1, 1):
-        ex, ey = f.X - s * 0.0305, f.Y - 0.017
-        f.fill(1.0 * ((ex / 0.0125) ** 2 + (ey / 0.0058) ** 2 < 1), (222, 216, 208), 0, 0.15)
-        f.fill(1.0 * ((ex ** 2 + ey ** 2 < 0.0052 ** 2) & (np.abs(ey) < 0.0055)), (62, 78, 92), 0, 0.1)
-        f.fill(1.0 * (ex ** 2 + ey ** 2 < 0.0024 ** 2), (8, 8, 9), 0, 0.1)
-        f.line([(s * 0.018, 0.0235), (s * 0.031, 0.0255), (s * 0.043, 0.0215)], 0.0025, 0, (52, 34, 28), 0.8)
-        f.line([(s * 0.013, 0.037), (s * 0.032, 0.043), (s * 0.050, 0.038)], 0.007, 0.3, (72, 48, 34), 0.75)
-    f.height += 0.08 * noise(f.shape, 3, 2)
+    f = face_sheet()
 
     lo, hi = (-0.135, -0.165, -0.175), (0.135, 0.175, 0.165)
     padding = lambda p: np.maximum(np.maximum(solid(p, -0.0075), -solid(p, -0.022)), p[..., 2] - 0.045)
@@ -539,7 +606,7 @@ def mask():
 
 def pants():
     """A waist and two thighs, so the legs can fold into the butterfly. Built along y."""
-    c = Sheet(-0.2, 0.2, -0.3, 0.3, 768, (14, 20, 38), 0.55)
+    c = Sheet(-0.2, 0.2, -0.3, 0.3, 768, BLACK, 0.55)
     c.height += 1.6 * noise(c.shape, 0.035 * c.k, 4) + 0.1 * noise(c.shape, 2, 1)
     m = material("pantsNylon", c, shine=0.25)
 
@@ -554,7 +621,36 @@ def pants():
     return out
 
 
-# ---- Jersey: hung on a padded body and simulated as cloth
+# ---- Sweaters: hung on a padded body and simulated as cloth
+def hang(name, body, gone, held, lo, hi):
+    """A sweater: cloth a little larger than `body`, open where `gone`, fixed where `held`, and settled under gravity."""
+    import bmesh
+    p, quads = quad_surface(lambda q: body(q, 0.017), lo, hi, 0.0115)
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(to_blender(p).tolist(), [], quads.tolist())
+    cloth = bpy.data.objects.new(name, me)
+    bpy.context.collection.objects.link(cloth)
+    bm = bmesh.new()
+    bm.from_mesh(cloth.data)
+    cut_away = gone(coords(cloth))
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.verts[i] for i in np.flatnonzero(cut_away)], context="VERTS")
+    loose = max((c for c in components(bm)), key=len)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if v not in loose], context="VERTS")
+    bm.to_mesh(cloth.data)
+    bm.free()
+    rest = coords(cloth)
+    draped = drape(cloth, rest, held(rest), lambda p: body(p.astype(np.float32), 0.004))
+    cloth.data.vertices.foreach_set("co", to_blender(draped).astype(np.float32).ravel())
+    cloth.data.update()
+    moved = np.linalg.norm(draped - rest, axis=1)
+    print(f"{name}: {len(rest)} points, settled {moved.mean() * 100:.1f} cm on average, {moved.max() * 100:.1f} cm at most")
+    if not np.isfinite(moved).all() or moved.max() > 0.2:
+        raise SystemExit("The cloth simulation blew up")
+    apply(cloth, "SUBSURF", levels=1, render_levels=1)
+    return cloth
+
+
 def jersey():
     neck, hip = np.array(RIG["neck"]), np.array(RIG["hip"])
     arms = [(RIG[h], s) for h, s in (("blocker", -1), ("glove", 1))]
@@ -570,61 +666,44 @@ def jersey():
         return join(d, tube(p, neck - [0, 0.03, 0.02], neck + [0, 0.10, 0.02], 0.062), 0.04) - grow
 
     lo, hi = (-0.70, 0.36, -0.42), (0.74, 1.12, 0.26)
-    plain = material("tmp")
-    p, quads = quad_surface(lambda q: body(q, 0.017), lo, hi, 0.0115)
-    me = bpy.data.meshes.new("jersey")
-    me.from_pydata(to_blender(p).tolist(), [], quads.tolist())
-    cloth = bpy.data.objects.new("jersey", me)
-    bpy.context.collection.objects.link(cloth)
-    import bmesh
-    bm = bmesh.new()
-    bm.from_mesh(cloth.data)
-    p = coords(cloth)
-    gone = (p[:, 1] < mid[1] - 0.185) | ((p[:, 1] > neck[1] + 0.052 + 0.10 * (-p[:, 2])) & (np.abs(p[:, 0]) < 0.115))
-    for a, s in arms:
-        e, w = np.array(a["elbow"]), np.array(a["wrist"])
-        gone |= ((p - e) @ (w - e) / ((w - e) @ (w - e)) > 0.76) & (np.linalg.norm(p - w, axis=1) < 0.17)
-    bm.verts.ensure_lookup_table()
-    bmesh.ops.delete(bm, geom=[bm.verts[i] for i in np.flatnonzero(gone)], context="VERTS")
-    loose = max((c for c in components(bm)), key=len)
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if v not in loose], context="VERTS")
-    bm.to_mesh(cloth.data)
-    bm.free()
+    def gone(p):
+        out = (p[:, 1] < mid[1] - 0.185) | ((p[:, 1] > neck[1] + 0.052 + 0.10 * (-p[:, 2])) & (np.abs(p[:, 0]) < 0.115))
+        for a, s in arms:
+            e, w = np.array(a["elbow"]), np.array(a["wrist"])
+            out |= ((p - e) @ (w - e) / ((w - e) @ (w - e)) > 0.76) & (np.linalg.norm(p - w, axis=1) < 0.17)
+        return out
 
-    rest = coords(cloth)
-    held = np.clip(1 - (neck[1] + 0.05 - rest[:, 1]) / 0.03, 0, 1) * (np.abs(rest[:, 0]) < 0.14)
-    for a, s in arms:  # the cuffs tuck into the gloves
-        e, w = np.array(a["elbow"]), np.array(a["wrist"])
-        u = (rest - e) @ (w - e) / ((w - e) @ (w - e))
-        held = np.maximum(held, np.clip((u - 0.70) / 0.04, 0, 1) * (np.linalg.norm(rest - w, axis=1) < 0.18))
-    draped = drape(cloth, rest, held, lambda p: body(p.astype(np.float32), 0.004))
-    cloth.data.vertices.foreach_set("co", to_blender(draped).astype(np.float32).ravel())
-    cloth.data.update()
-    moved = np.linalg.norm(draped - rest, axis=1)
-    print(f"jersey: {len(rest)} points, settled {moved.mean() * 100:.1f} cm on average, {moved.max() * 100:.1f} cm at most")
-    if not np.isfinite(moved).all() or moved.max() > 0.2:
-        raise SystemExit("The jersey simulation blew up")
-    apply(cloth, "SUBSURF", levels=1, render_levels=1)
+    def held(p):
+        out = np.clip(1 - (neck[1] + 0.05 - p[:, 1]) / 0.03, 0, 1) * (np.abs(p[:, 0]) < 0.14)
+        for a, s in arms:  # the cuffs tuck into the gloves
+            e, w = np.array(a["elbow"]), np.array(a["wrist"])
+            u = (p - e) @ (w - e) / ((w - e) @ (w - e))
+            out = np.maximum(out, np.clip((u - 0.70) / 0.04, 0, 1) * (np.linalg.norm(p - w, axis=1) < 0.18))
+        return out
 
-    c = Sheet(-0.75, 0.75, 0.36, 1.14, 2048, (24, 43, 88), 0.80)
+    cloth = hang("jersey", body, gone, held, lo, hi)
+    c = Sheet(-0.75, 0.75, 0.36, 1.14, 3072, GREEN, 0.80)
     hem = mid[1] - 0.185
-    for y, h, col in ((hem + 0.030, 0.042, WHITE), (hem + 0.078, 0.016, RED)):
-        c.fill([(-0.32, y), (0.32, y), (0.32, y + h), (-0.32, y + h)], col, 0.35)
-    for a, s in arms:  # forearm stripes
-        e, w = np.array(a["elbow"])[:2], np.array(a["wrist"])[:2]
-        d = (w - e) / np.linalg.norm(w - e)
+    curve = c.Y - 0.25 * c.X ** 2 - hem  # the stripes round the hem dip in the middle
+    trunk = np.abs(c.X) < 0.32
+    for lo_, hi_, col in ((-1, 0.030, BLACK), (0.030, 0.056, WHITE), (0.056, 0.082, GOLD), (0.082, 0.120, BLACK)):
+        c.fill((curve > lo_) & (curve <= hi_) & trunk, col, 0.3)
+    for s in (-1, 1):  # black shoulder yoke with a gold edge
+        top = neck[1] - 0.005
+        yoke = lambda d: [(s * 0.02, top + 0.2), (s * 0.075, top - 0.010 - d), (s * 0.16, top - 0.050 - d), (s * 0.262 + s * d, top - 0.088 - d), (s * 0.40, top + 0.2)]
+        c.fill(yoke(0.014), GOLD, 0.3)
+        c.fill(yoke(0.0), BLACK, 0.3)
+        c.seam(yoke(0.014)[1:4])
+    for a, s in arms:  # the number on each upper arm, then forearm stripes
+        sh, el, w = (np.array(a[k])[:2] for k in ("shoulder", "elbow", "wrist"))
+        d = (el - sh) / np.linalg.norm(el - sh)
+        c.text("31", sh + (el - sh) * 0.80, 0.062, WHITE, np.degrees(np.arctan2(d[1], d[0])) + 90, 0, 0.6, 0.6, BLACK)
+        d = (w - el) / np.linalg.norm(w - el)
         q = np.array([-d[1], d[0]]) * 0.14
-        for u, h, col in ((0.09, 0.040, WHITE), (0.145, 0.016, RED)):
-            o = e + d * u
-            c.fill([o - q, o + q, o + q + d * h, o - q + d * h], col, 0.35)
-    cy = mid[1] + 0.045  # crest: a shield with crossed sticks
-    shield = lambda k: [(k * x, cy + k * y) for x, y in [(-0.082, 0.088), (0, 0.098), (0.082, 0.088), (0.082, -0.015), (0.066, -0.062), (0, -0.108), (-0.066, -0.062), (-0.082, -0.015)]]
-    c.fill(shield(1.0), WHITE, 0.9, 0.6)
-    c.fill(shield(0.90), RED, 0.2, 0.6)
-    c.fill(shield(0.82), WHITE, 0.2, 0.6)
-    c.seam(shield(1.0) + shield(1.0)[:1])
-    for s in (-1, 1):
-        c.line([(s * -0.046, cy + 0.060), (s * 0.028, cy - 0.052), (s * 0.050, cy - 0.050)], 0.013, 0.8, NAVY)
+        for u, h, col in ((0.075, 0.034, BLACK), (0.109, 0.022, GOLD), (0.131, 0.030, WHITE)):
+            o = el + d * u
+            c.fill([o - q, o + q, o + q + d * h, o - q + d * h], col, 0.3)
+    c.decal((0.008, mid[1] + 0.028), 0.265, 0.9)
     c.scan("waffle_pique_cotton", 0.14, 0.8)
     c.color *= (1 + 0.035 * noise(c.shape, 0.06 * c.k, 3))[..., None]
 
@@ -674,94 +753,190 @@ def collar():
     c = Sheet(-0.16, 0.16, -0.05, 0.21, 512, (18, 19, 23), 0.8)
     for i in range(9):  # quilted neck guard
         c.line([(-0.16, -0.02 + i * 0.022), (0.16, -0.02 + i * 0.022)], 0.003, -1.0)
-    return combine("collar", [surface("collarKnit", knit, lo, hi, 0.004, material("collarKnit", color=(24, 43, 88), rough=0.9, shine=0.2), None, 7000),
+    return combine("collar", [surface("collarKnit", knit, lo, hi, 0.004, material("collarKnit", color=BLACK, rough=0.9, shine=0.2), None, 7000),
                               surface("collarGuard", guard, lo, hi, 0.005, material("collarGuard", c), c, 7000)])
 
 
 def skater():
-    """Net-front teammate, seen from the front. Origin between his feet; matches SKATER in sim.js."""
-    c = Sheet(-0.55, 0.55, 0.0, 1.90, 1536, (236, 236, 233), 0.8)
-    y = c.Y
-    c.fill(y < 0.93, (20, 34, 72), 0, 0.6)  # pants
-    c.fill(y < 0.57, (236, 236, 233), 0, 0.85)  # socks
-    for lo_, hi_, col in ((0.30, 0.38, NAVY), (0.385, 0.405, RED), (0.275, 0.295, RED), (0.955, 1.005, NAVY), (1.015, 1.032, RED)):
-        c.fill((y > lo_) & (y < hi_), col, 0.3, 0.85)
-    for s in (-1, 1):  # sleeve stripes
-        c.fill([(s * 0.30, 1.02), (s * 0.55, 1.14), (s * 0.55, 1.20), (s * 0.27, 1.07)], NAVY, 0.3)
-        c.fill([(s * 0.14, 1.47), (s * 0.40, 1.52), (s * 0.40, 1.40), (s * 0.24, 1.42)], NAVY, 0.3)
-    k, cy = 1.25, 1.235
-    shield = [(k * x, cy + k * v) for x, v in [(-0.082, 0.088), (0, 0.098), (0.082, 0.088), (0.082, -0.015), (0.066, -0.062), (0, -0.108), (-0.066, -0.062), (-0.082, -0.015)]]
-    c.fill(shield, NAVY, 0.8, 0.6)
-    for s in (-1, 1):
-        c.line([(s * -0.05, cy + 0.07), (s * 0.03, cy - 0.06), (s * 0.055, cy - 0.058)], 0.014, 0.5, WHITE)
-    folds = noise(c.shape, 0.09 * c.k, 3)
-    c.height += np.where(y > 0.93, 5.0, 2.0) * folds
-    c.color *= (1 + 0.05 * folds)[..., None]
-    c.scan("waffle_pique_cotton", 0.14, 0.5)
+    """Net-front teammate, seen from the front, in the black sweater. Origin between his feet; matches SKATER in sim.js."""
+    arms = [(np.array(sh), np.array(el), np.array(wr)) for sh, el, wr in
+            (((-0.21, 1.36, 0), (-0.38, 1.10, 0.05), (-0.20, 0.90, 0.24)), ((0.21, 1.36, 0), (0.38, 1.12, 0.05), (0.22, 0.98, 0.24)))]
 
+    # ---- Sweater
+    def body(p, grow=0.0):
+        d = join(ball(p, (0, 1.24, 0.0), (0.212, 0.21, 0.150)), ball(p, (0, 1.05, -0.02), (0.205, 0.17, 0.155)), 0.06)
+        for sh, el, wr in arms:
+            d = join(d, ball(p, sh, (0.082, 0.084, 0.09)), 0.045)
+            d = join(d, tube(p, sh, el, 0.060, 0.052), 0.03)
+            d = join(d, tube(p, el, el + (wr - el) * 0.86, 0.051, 0.044), 0.015)
+        return join(d, tube(p, (0, 1.38, -0.02), (0, 1.56, 0.0), 0.064), 0.04) - grow
+
+    along = lambda p, el, wr: (p - el) @ (wr - el) / ((wr - el) @ (wr - el))
+
+    def gone(p):
+        out = (p[:, 1] < 0.915) | ((p[:, 1] > 1.462 - 0.12 * p[:, 2]) & (np.abs(p[:, 0]) < 0.12))
+        for _, el, wr in arms:
+            out |= (along(p, el, wr) > 0.80) & (np.linalg.norm(p - wr, axis=1) < 0.15)
+        return out
+
+    def held(p):
+        out = np.clip((p[:, 1] - 1.435) / 0.02, 0, 1) * (np.abs(p[:, 0]) < 0.13)
+        for _, el, wr in arms:
+            out = np.maximum(out, np.clip((along(p, el, wr) - 0.72) / 0.05, 0, 1) * (np.linalg.norm(p - wr, axis=1) < 0.16))
+        return out
+
+    c = Sheet(-0.55, 0.55, 0.86, 1.56, 2560, BLACK, 0.8)
+    curve, trunk = c.Y - 0.35 * c.X ** 2 - 0.928, np.abs(c.X) < 0.255
+    for lo_, hi_, col in ((-1, 0.040, WHITE), (0.040, 0.066, GOLD), (0.066, 0.112, GREEN)):
+        c.fill((curve > lo_) & (curve <= hi_) & trunk, col, 0.3)
+    for (sh, el, wr), s in zip(arms, (-1, 1)):
+        d = (el - sh)[:2] / np.linalg.norm((el - sh)[:2])
+        q = np.array([-d[1], d[0]]) * 0.13
+        for u, h, col in ((0.72, 0.030, GREEN), (0.82, 0.022, GOLD), (0.895, 0.20, WHITE)):  # bands above the elbow, white below
+            o = sh[:2] + (el - sh)[:2] * u
+            c.fill([o - q, o + q, o + q + d * h, o - q + d * h], col, 0.3)
+        c.fill([(s * 0.262, 1.02), (s * 0.60, 1.02), (s * 0.60, 0.80), (s * 0.262, 0.80)], WHITE, 0)
+        c.text("17", sh[:2] + (el - sh)[:2] * 0.36, 0.062, WHITE, np.degrees(np.arctan2(d[1], d[0])) + 90, 0, 0.6, 0.6, GREEN)
+    c.decal((0.012, 1.240), 0.315, 0.9)
+    c.scan("waffle_pique_cotton", 0.14, 0.7)
+    c.color *= (1 + 0.03 * noise(c.shape, 0.06 * c.k, 3))[..., None]
+    sweater = hang("skaterJersey", body, gone, held, (-0.55, 0.86, -0.30), (0.55, 1.62, 0.38))
+    finish(sweater, material("skaterJersey", c, shine=0.25), c, shade=creases(sweater, coords(sweater)))
+    ring = [(0.100 * np.cos(t), 1.462 - 0.030 * max(0, np.sin(t)), -0.012 + 0.088 * np.sin(t)) for t in np.linspace(0, 2 * np.pi, 40)]
+    collar_ = lambda p: path(p, ring, 0.0105)
+
+    # ---- Pants and socks
     def rumple(p):
-        return 0.007 * np.sin(p[..., 1] * 34 + 5 * np.sin(p[..., 0] * 13) + 3 * np.sin(p[..., 2] * 19))
+        return 0.005 * np.sin(p[..., 1] * 34 + 5 * np.sin(p[..., 0] * 13) + 3 * np.sin(p[..., 2] * 19))
 
-    def torso(p):
-        d = join(ball(p, (0, 1.24, 0.0), (0.225, 0.22, 0.165)), ball(p, (0, 1.05, -0.02), (0.215, 0.17, 0.165)), 0.06)
-        for s, el, wr in ((-1, (-0.38, 1.10, 0.05), (-0.20, 0.90, 0.24)), (1, (0.38, 1.12, 0.05), (0.22, 0.98, 0.24))):
-            d = join(d, ball(p, (s * 0.21, 1.36, 0.0), (0.105, 0.095, 0.10)), 0.05)
-            d = join(d, tube(p, (s * 0.21, 1.36, 0), el, 0.085, 0.078), 0.04)
-            e, w = np.array(el), np.array(wr)
-            d = join(d, tube(p, e, e + (w - e) * 0.72, 0.076, 0.062), 0.03)
-        return np.maximum(d + rumple(p), 0.935 - p[..., 1])
+    def pants_(p):
+        d = tube(p, (0, 0.90, -0.03), (0, 0.95, -0.03), 0.150)
+        for s in (-1, 1):
+            d = join(d, tube(p, (s * 0.105, 0.86, -0.02), (s * 0.212, 0.635, 0.06), 0.132, 0.120), 0.03)
+        return np.maximum(d + rumple(p), 0.575 - p[..., 1] + 0.25 * np.abs(p[..., 2] - 0.06))  # an open hem above the knee
 
-    def legs(p):
-        d = tube(p, (0, 0.94, -0.03), (0, 0.98, -0.03), 0.19)
-        for s in (-1, 1):
-            d = join(d, tube(p, (s * 0.10, 0.92, -0.02), (s * 0.22, 0.60, 0.07), 0.150, 0.125), 0.04)
-        d = d + rumple(p) * 0.5
-        for s in (-1, 1):
-            d = np.minimum(d, join(tube(p, (s * 0.22, 0.56, 0.06), (s * 0.29, 0.14, -0.02), 0.086, 0.062), ball(p, (s * 0.225, 0.54, 0.095), (0.075, 0.085, 0.06)), 0.03))
+    def socks(p):
+        d = np.full(p.shape[:-1], 9.0, np.float32)
+        for s in (-1, 1):  # a hard shin pad under the knit: kneecap, ridge, calf
+            leg = join(tube(p, (s * 0.215, 0.64, 0.05), (s * 0.285, 0.16, -0.02), 0.088, 0.060), ball(p, (s * 0.225, 0.535, 0.092), (0.070, 0.080, 0.058)), 0.03)
+            leg = join(leg, tube(p, (s * 0.238, 0.44, 0.095), (s * 0.280, 0.20, 0.040), 0.024, 0.018), 0.035)
+            d = np.minimum(d, join(leg, ball(p, (s * 0.245, 0.40, -0.02), (0.074, 0.12, 0.075)), 0.03))
+        return d + 0.0012 * np.sin(p[..., 1] * 240) * 0.5
+
+    n = Sheet(-0.42, 0.42, 0.05, 1.20, 1536, BLACK, 0.55)
+    for s in (-1, 1):
+        n.fill([(s * 0.262, 1.2), (s * 0.42, 1.2), (s * 0.42, 0.5), (s * 0.312, 0.5)], GREEN, 0.4, 0.5)
+        n.line([(s * 0.260, 1.2), (s * 0.310, 0.5)], 0.010, 0.3, GOLD)
+        n.seam([(s * 0.13, 0.95), (s * 0.20, 0.55)])
+        n.decal((s * 0.175, 0.665), 0.060, 0.4)
+    n.height += 1.3 * noise(n.shape, 0.04 * n.k, 4)
+    k = Sheet(-0.42, 0.42, 0.05, 0.75, 1536, BLACK, 0.9)
+    for lo_, hi_, col in ((0.235, 0.275, GREEN), (0.275, 0.300, GOLD), (0.300, 0.345, WHITE), (0.345, 0.370, GOLD), (0.370, 0.410, GREEN)):
+        k.fill((k.Y > lo_) & (k.Y < hi_), col, 0.3, 0.9)
+    k.scan("waffle_pique_cotton", 0.10, 0.6)
+
+    # ---- Skates
+    each = lambda f: lambda p: np.min([f(p, s) for s in (-1, 1)], 0)
+    boot = each(lambda p, s: join(join(tube(p, (s * 0.29, 0.105, -0.07), (s * 0.288, 0.215, -0.055), 0.050, 0.054), ball(p, (s * 0.31, 0.092, 0.05), (0.047, 0.040, 0.108)), 0.045), tube(p, (s * 0.297, 0.20, 0.0), (s * 0.306, 0.135, 0.07), 0.022, 0.018), 0.02))
+    lace = each(lambda p, s: np.min([tube(p, (s * 0.303 - 0.026, 0.128 + i * 0.017, 0.094 - i * 0.021), (s * 0.303 + 0.026, 0.132 + i * 0.017, 0.094 - i * 0.021), 0.0042) for i in range(5)], 0))
+    holder = each(lambda p, s: cut(box(p, (s * 0.31, 0.046, 0.0), (0.017, 0.018, 0.140), 0.010), box(p, (s * 0.31, 0.036, 0.0), (0.05, 0.012, 0.050), 0.008), 0.006))
+    steel = each(lambda p, s: box(p, (s * 0.31, 0.018, 0.0), (0.0032, 0.019, 0.142), 0.002))
+
+    # ---- Gloves: padded rolls over the fingers, a thumb and a flared cuff
+    def gloves(p):
+        d = np.full(p.shape[:-1], 9.0, np.float32)
+        for c0, (_, el, wr), s in (((-0.19, 0.89, 0.27), arms[0], -1), ((0.21, 0.97, 0.27), arms[1], 1)):
+            x, y, z = c0
+            hand = box(p, (x, y, z - 0.012), (0.050, 0.064, 0.040), 0.028)
+            for i in range(4):
+                v = y + 0.050 - i * 0.031
+                hand = join(hand, path(p, [(x - 0.040, v, z + 0.012), (x, v - 0.002, z + 0.034), (x + 0.040, v, z + 0.012)], 0.0158), 0.004)
+            hand = join(hand, tube(p, (x - s * 0.046, y + 0.010, z + 0.012), (x - s * 0.030, y + 0.062, z + 0.030), 0.017, 0.015), 0.006)
+            back = (el - wr) / np.linalg.norm(el - wr)
+            d = np.minimum(d, join(hand, tube(p, np.array(c0) + back * 0.045, np.array(c0) + back * 0.125, 0.052, 0.070), 0.012))
         return d
 
-    def skates(p):
-        return np.min([join(tube(p, (s * 0.29, 0.10, -0.06), (s * 0.29, 0.19, -0.05), 0.058), ball(p, (s * 0.31, 0.085, 0.05), (0.052, 0.045, 0.115)), 0.04) for s in (-1, 1)], 0)
+    g = Sheet(-0.36, 0.38, 0.76, 1.16, 1536, BLACK, 0.5)
+    for (x, y), (_, el, wr) in (((-0.19, 0.89), arms[0]), ((0.21, 0.97), arms[1])):
+        d = (el - wr)[:2] / np.linalg.norm((el - wr)[:2])
+        o, q = np.array((x, y)) + d * 0.062, np.array([-d[1], d[0]]) * 0.12
+        g.fill([o - q, o + q, o + q + d * 0.2, o - q + d * 0.2], GREEN, 0.4, 0.5)
+        g.fill([o - q, o + q, o + q + d * 0.010, o - q + d * 0.010], GOLD, 0.4, 0.5)
+    g.leather(0.03, 0.4)
+    g.scan("leather_white", 0.16, 0.6)
 
-    steel = lambda p: np.min([box(p, (s * 0.31, 0.022, 0.0), (0.004, 0.024, 0.14), 0.003) for s in (-1, 1)], 0)
+    # ---- Head: he leans forward, so it sits low between the shoulders
+    at = np.array([0, 1.592, 0.022], np.float32)
+    head = lambda p: face(p - at)
+    f = face_sheet(beard=True)
+    f.Y, f.y0, f.y1 = f.Y + at[1], f.y0 + at[1], f.y1 + at[1]
 
-    def gloves(p):
-        d = np.minimum(box(p, (-0.19, 0.89, 0.27), (0.062, 0.075, 0.055), 0.03), box(p, (0.21, 0.97, 0.27), (0.062, 0.075, 0.055), 0.03))
-        return d + 0.004 * np.cos(p[..., 1] * 2 * np.pi / 0.042)
+    def helmet(p):
+        x, y, z = p[..., 0], p[..., 1], p[..., 2]
+        d = join(ball(p, (0, 1.645, -0.015), (0.106, 0.123, 0.138)), box(p, (0, 1.672, -0.02), (0.086, 0.075, 0.110), 0.06), 0.03)
+        for s in (-1, 1):  # raised ridges with vents between them
+            d = d - 0.005 * np.exp(-((np.abs(x) - 0.036) / 0.011) ** 2) * (y > 1.70)
+            for i in range(3):
+                d = cut(d, tube(p, (s * 0.017, 1.752 - i * 0.019, 0.110 - i * -0.006), (s * 0.017, 1.758 - i * 0.017, 0.2), 0.0058), 0.003)
+            d = join(d, ball(p, (s * 0.098, 1.600, -0.005), (0.013, 0.040, 0.034)), 0.012)  # ear guard
+        d = np.maximum(d, -(ball(p, (0, 1.600, -0.01), (0.092, 0.150, 0.112))))
+        opening = box(p, (0, 1.545, 0.12), (0.088, 0.112, 0.115), 0.035)
+        return np.maximum(cut(d, opening, 0.008), 1.545 - y)
 
-    helmet = lambda p: cut(cut(ball(p, (0, 1.715, -0.015), (0.108, 0.125, 0.140)), ball(p, (0, 1.640, 0.10), (0.095, 0.085, 0.13)), 0.01), tube(p, (-0.03, 1.80, 0.02), (0.03, 1.80, 0.02), 0.008), 0.004)
-    head = lambda p: join(join(ball(p, (0, 1.675, -0.01), (0.076, 0.105, 0.092)), tube(p, (0, 1.672, 0.078), (0, 1.640, 0.096), 0.008, 0.013), 0.012), tube(p, (0, 1.60, -0.03), (0, 1.48, -0.03), 0.062), 0.03)
-    visor = lambda p: np.maximum(np.maximum(ball(p, (0, 1.70, -0.01), (0.112, 0.13, 0.152)), -ball(p, (0, 1.70, -0.01), (0.108, 0.126, 0.148))), np.maximum(np.abs(p[..., 1] - 1.678) - 0.036, 0.03 - p[..., 2]))
-    f = Sheet(-0.1, 0.1, 1.46, 1.80, 512, (198, 150, 126), 0.55)
-    for s in (-1, 1):
-        f.fill(1.0 * ((((f.X - s * 0.030) / 0.0125) ** 2 + ((f.Y - 1.677) / 0.006) ** 2) < 1), (215, 210, 203))
-        f.fill(1.0 * ((f.X - s * 0.030) ** 2 + (f.Y - 1.677) ** 2 < 0.0055 ** 2), (52, 44, 36))
-        f.line([(s * 0.014, 1.694), (s * 0.048, 1.696)], 0.007, 0.2, (62, 42, 30), 0.8)
-    f.fill(np.exp(-((f.X / 0.021) ** 2 + ((f.Y - 1.612) / 0.006) ** 2) ** 2), (150, 88, 80))
-    # He leans forward, so his head sits low between the shoulders.
-    low = lambda fn: lambda p: fn(p + np.array([0, 0.07, 0], np.float32))
-    helmet, head, visor = low(helmet), low(head), low(visor)
-    f.y0 -= 0.07
-    f.y1 -= 0.07
-    stick_ = lambda p: np.minimum(tube(p, (0.24, 1.06, 0.29), (-0.42, 0.06, 0.42), 0.0145), box(turn(p, (-0.42, 0.045, 0.42), "y", -12), (-0.55, 0.042, 0.42), (0.150, 0.036, 0.010), 0.008))
-    plain = lambda n, col, rough, **k_: material("skater" + n, color=col, rough=rough, **k_)
-    lo, hi = (-0.52, 0.0, -0.24), (0.52, 1.55, 0.36)
-    tape = plain("Stick", (36, 36, 40), 0.7)
+    strap = lambda p: np.minimum(path(p, [(-0.094, 1.575, 0.0), (-0.076, 1.520, 0.030), (-0.030, 1.483, 0.062), (0.030, 1.483, 0.062), (0.076, 1.520, 0.030), (0.094, 1.575, 0.0)], 0.0052), ball(p, (0, 1.484, 0.066), (0.030, 0.013, 0.012)))
+    shield = lambda grow: lambda p: ball(p, (0, 1.632, -0.012), (0.112 + grow, 0.150 + grow, 0.150 + grow))
+    visor = lambda p: np.maximum(np.maximum(shield(0)(p), -shield(-0.0035)(p)), np.maximum(np.abs(p[..., 1] - 1.618) - 0.042, 0.022 - p[..., 2]))
+    h = Sheet(-0.13, 0.13, 1.45, 1.80, 1024, BLACK, 0.28)
+    h.text("17", (0, 1.722), 0.022, WHITE, 0, 0.1, 0.0, 0.3)
+    h.wear(6, 0.0)
+
+    # ---- Stick
+    top, heel = (0.24, 1.06, 0.29), (-0.42, 0.06, 0.42)
+
+    def blade_(p):
+        q = p.copy()
+        q[..., 2] = p[..., 2] - 0.9 * np.maximum(-0.44 - p[..., 0], 0) ** 2  # curve
+        d = box(q, (-0.55, 0.040, 0.42), (0.145, 0.034, 0.0075), 0.006)
+        return np.maximum(d, length((q[..., :2] - np.array([-0.655, 0.034], np.float32)) * np.array([1, 1.15], np.float32)) - 0.046 - 9 * (q[..., 0] > -0.655))
+
+    shaft = lambda p: np.minimum(join(tube(p, top, heel, 0.0135), blade_(p), 0.012), tube(p, top, np.array(top) * 0.97 + np.array(heel) * 0.03, 0.0185))
+    t = Sheet(-0.75, 0.30, -0.01, 1.12, 2048, (26, 27, 29), 0.35)
+    line = np.degrees(np.arctan2(top[1] - heel[1], top[0] - heel[0]))
+    on = lambda u: (heel[0] + (top[0] - heel[0]) * u, heel[1] + (top[1] - heel[1]) * u)
+    t.line([on(0.20), on(0.50)], 0.05, 0, GREEN)
+    t.line([on(0.50), on(0.52)], 0.05, 0, GOLD)
+    t.line([on(0.18), on(0.20)], 0.05, 0, GOLD)
+    t.text("KNIGHTS", on(0.35), 0.015, WHITE, line, 0.1, 0.0)
+    t.line([on(0.90), on(1.05)], 0.08, 0.5, (236, 236, 232))
+    for i in range(12):  # tape on the blade
+        x = -0.70 + i * 0.024
+        t.line([(x, -0.01), (x + 0.014, 0.10)], 0.0022, 0.8, (80, 80, 84), 0.6)
+    snow = np.clip(1.2 - t.Y / 0.018, 0, 1) * np.clip(noise(t.shape, 14, 3) * 0.5 + 0.4, 0, 1)
+    t.color = t.color * (1 - 0.7 * snow[..., None]) + 205 * 0.7 * snow[..., None]
+
+    plain = lambda n_, col, rough, **k_: material("skater" + n_, color=col, rough=rough, **k_)
     glass = plain("Visor", (190, 205, 215), 0.05, coat=1.0)
-    b = glass.node_tree.nodes["Principled BSDF"]
-    b.inputs["Alpha"].default_value = 0.16
+    glass.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 0.14
     if hasattr(glass, "surface_render_method"):
         glass.surface_render_method = "BLENDED"
+    else:
+        glass.blend_method = "BLEND"
+    feet = (-0.40, -0.01, -0.17), (0.40, 0.30, 0.19)
     return combine("skater", [
-        surface("skaterJersey", torso, (-0.52, 0.90, -0.24), (0.52, 1.52, 0.32), 0.007, material("skaterJersey", c, shine=0.2), c, 26000),
-        surface("skaterLegs", legs, (-0.42, 0.05, -0.26), (0.42, 1.18, 0.24), 0.008, material("skaterLegs", c, shine=0.25), c, 16000),
-        surface("skaterSkates", skates, (-0.40, 0.03, -0.14), (0.40, 0.27, 0.19), 0.006, plain("Skates", (22, 23, 26), 0.35), None, 7000),
-        surface("skaterSteel", steel, (-0.33, -0.01, -0.16), (0.33, 0.06, 0.16), 0.0035, plain("Steel", (205, 208, 212), 0.22, metal=1.0), None, 4000),
-        surface("skaterGloves", gloves, (-0.28, 0.78, 0.18), (0.30, 1.08, 0.36), 0.005, plain("Gloves", (20, 38, 80), 0.5), None, 7000),
-        surface("skaterHelmet", helmet, (-0.13, 1.49, -0.18), (0.13, 1.79, 0.15), 0.004, plain("Helmet", (236, 236, 234), 0.25, coat=0.6), None, 12000),
-        surface("skaterHead", head, (-0.1, 1.35, -0.12), (0.1, 1.73, 0.12), 0.004, material("skaterHead", f), f, 9000),
-        surface("skaterVisor", visor, (-0.13, 1.55, 0.0), (0.13, 1.67, 0.16), 0.0035, glass, None, 4000),
-        surface("skaterStick", stick_, (-0.75, -0.01, 0.24), (0.30, 1.12, 0.50), 0.006, tape, None, 6000)])
+        sweater,
+        surface("skaterCollar", collar_, (-0.13, 1.40, -0.13), (0.13, 1.49, 0.11), 0.004, plain("Collar", GREEN, 0.9, shine=0.2), None, 5000),
+        surface("skaterPants", pants_, (-0.40, 0.48, -0.26), (0.40, 1.18, 0.26), 0.006, material("skaterPants", n, shine=0.35), n, 22000),
+        surface("skaterSocks", socks, (-0.42, 0.06, -0.16), (0.42, 0.75, 0.20), 0.005, material("skaterSocks", k, shine=0.2), k, 20000),
+        surface("skaterBoots", boot, *feet, 0.0045, plain("Boots", (26, 27, 30), 0.38), None, 12000),
+        surface("skaterLaces", lace, *feet, 0.003, plain("Laces", (225, 225, 220), 0.8), None, 9000),
+        surface("skaterHolders", holder, *feet, 0.004, plain("Holders", (232, 233, 230), 0.35, coat=0.3), None, 9000),
+        surface("skaterSteel", steel, *feet, 0.003, plain("Steel", (205, 208, 212), 0.22, metal=1.0), None, 6000),
+        surface("skaterGloves", gloves, (-0.36, 0.77, 0.10), (0.38, 1.14, 0.36), 0.0035, material("skaterGloves", g), g, 26000),
+        surface("skaterHelmet", helmet, (-0.13, 1.49, -0.18), (0.13, 1.80, 0.15), 0.003, material("skaterHelmet", h, coat=0.7), h, 26000),
+        surface("skaterHead", head, (-0.1, 1.42, -0.14), (0.1, 1.74, 0.14), 0.003, material("skaterHead", f), f, 16000, 0.03),
+        surface("skaterStrap", strap, (-0.12, 1.45, -0.03), (0.12, 1.60, 0.10), 0.003, plain("Strap", BLACK, 0.7), None, 5000),
+        surface("skaterVisor", visor, (-0.13, 1.55, 0.0), (0.13, 1.68, 0.16), 0.003, glass, None, 6000),
+        surface("skaterStick", shaft, (-0.75, -0.01, 0.24), (0.30, 1.12, 0.56), 0.004, material("skaterStick", t, coat=0.2), t, 16000)])
 
 
 def components(bm):
@@ -907,6 +1082,7 @@ if __name__ == "__main__":
         t = time.time()
         PARTS[name]()
         out = ROOT / "game" / "assets" / f"{name}.glb"
-        bpy.ops.export_scene.gltf(filepath=str(out), export_format="GLB", export_yup=True, export_vertex_color="ACTIVE",
+        colors = {"export_vertex_color": "ACTIVE"} if bpy.app.version >= (4, 2) else {"export_colors": True}
+        bpy.ops.export_scene.gltf(filepath=str(out), export_format="GLB", export_yup=True, **colors,
                                   export_image_format="JPEG", export_jpeg_quality=88, export_animations=False, export_apply=False)
         print(f"{name}: {out.stat().st_size / 1e6:.1f} MB in {time.time() - t:.0f} s")
