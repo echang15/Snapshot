@@ -44,13 +44,14 @@ export const LOGO = new Image(); LOGO.src = 'assets/knights.png'; await LOGO.dec
 await document.fonts.load('italic 800 40px "Barlow Condensed"');
 export const LETTERS = '"Barlow Condensed", "Arial Black", Impact, sans-serif';
 
-// From the middle of the end boards, going right: [name, background, lettering, second colour, badge].
-// The two either side of the net are the team's; the sponsors are made up, so change them to your own.
+const picture = async (file) => { const i = new Image(); i.src = `assets/sponsors/${file}`; await i.decode(); return i; };
+const [PIXEL8, TRISTATE] = await Promise.all(['pixel8.png', 'tristate.png'].map(picture));
+
+// From the middle of the end boards, going right; the last is just left of the middle. Either a sponsor's picture
+// (about 4 times as wide as it is high) with the colour around it, or [name, background, lettering, second colour, badge].
 const SPONSORS = [
-  ['DELAWARE KNIGHTS', '#046a38', '#ffffff', '#feb81c', 'logo'], ['BLUE OX COFFEE', '#f2f4f5', '#1b3f8f', '#1b3f8f', 'dot'],
-  ['NORTHLINE', '#101319', '#ffffff', '#feb81c', 'peak'], ['GLACIER WATER', '#f2f4f5', '#0b7fb8', '#0b7fb8', 'peak'],
-  ['KNIGHTS HOCKEY', '#06331d', '#feb81c', '#ffffff', 'logo'], ['PINE & CO', '#f2f4f5', '#17603c', '#17603c', 'bars'],
-  ['IRONWOOD', '#c3202c', '#ffffff', '#ffffff', 'bars'], ["LET'S GO KNIGHTS", '#f2f4f5', '#046a38', '#feb81c', 'logo'],
+  [PIXEL8, '#ffffff'], ['DELAWARE KNIGHTS', '#046a38', '#ffffff', '#feb81c', 'logo'], [TRISTATE, '#ffffff'], ['KNIGHTS HOCKEY', '#06331d', '#feb81c', '#ffffff', 'logo'],
+  [PIXEL8, '#ffffff'], ["LET'S GO KNIGHTS", '#f2f4f5', '#046a38', '#feb81c', 'logo'], ['DELAWARE KNIGHTS', '#046a38', '#ffffff', '#feb81c', 'logo'], [TRISTATE, '#ffffff'],
 ];
 const PANEL = 3.66;
 export const ADS = PANEL * SPONSORS.length;
@@ -61,6 +62,7 @@ export function boardTexture() {
     SPONSORS.forEach(([name, back, ink, accent, badge], i) => {
       const x = i * PANEL * k, pw = PANEL * k;
       g.fillStyle = back; g.fillRect(x, 0, pw + 1, h);
+      if (name instanceof Image) { const z = Math.min(pw * 0.94 / name.width, h * 0.9 / name.height); g.drawImage(name, x + (pw - name.width * z) / 2, (h - name.height * z) / 2, name.width * z, name.height * z); return; }
       g.font = `italic 800 ${h * 0.66}px ${LETTERS}`; g.textBaseline = 'middle';
       const s = h * 0.27, room = pw - s * 4.2, tw = g.measureText(name).width, squeeze = Math.min(1, room / tw), left = x + (pw - tw * squeeze - s * 2.6) / 2, cx = left + s, cy = h / 2;
       g.fillStyle = accent; g.strokeStyle = accent; g.lineWidth = s * 0.28; g.beginPath();

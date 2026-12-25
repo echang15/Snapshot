@@ -27,22 +27,25 @@
   <section id="right" class="panel">
     <div id="game" hidden>
       <div class="big"><span id="clock">60</span><small id="unit">sec</small></div>
-      <div class="score"><span id="score">0</span> pts</div>
+      <div class="score"><span id="score">0</span> <span id="scoreunit">pts</span></div>
       <div id="streak"></div>
     </div>
+    <div id="versus" hidden></div>
     <canvas id="chart" width="300" height="236"></canvas>
     <h2>Personal best</h2>
     <dl>
       <dt>Hardest</dt><dd id="besthard">--</dd>
-      <dt>Streak</dt><dd id="beststreak">--</dd>
-      <dt>60 sec</dt><dd id="bestround">--</dd>
-      <dt>Shootout</dt><dd id="bestshootout">--</dd>
-      <dt>Rush</dt><dd id="bestrush">--</dd>
-      <dt>Targets</dt><dd id="besttarget">--</dd>
+      <dt data-m="free">Streak</dt><dd data-m="free" id="beststreak">--</dd>
+      <dt data-m="timed">60 sec</dt><dd data-m="timed" id="bestround">--</dd>
+      <dt data-m="shootout">Shootout</dt><dd data-m="shootout" id="bestshootout">--</dd>
+      <dt data-m="rush">Rush</dt><dd data-m="rush" id="bestrush">--</dd>
+      <dt data-m="target">Targets</dt><dd data-m="target" id="besttarget">--</dd>
+      <dt data-m="quick">Quick</dt><dd data-m="quick" id="bestquick">--</dd>
     </dl>
     <div class="key"><i class="g"></i>goal <i class="s"></i>save <i class="m"></i>post or miss</div>
   </section>
   <div id="call" hidden aria-hidden="true"></div>
+  <div id="light" hidden aria-hidden="true"></div>
   <div id="aim" hidden aria-live="polite"></div>
   <div id="center" hidden></div>
   <div id="replay" aria-hidden="true"><b>Replay</b> <span>Space to skip</span></div>
@@ -55,8 +58,8 @@
     <p id="empty">Add a name to start keeping records.</p>
     <table id="table">
       <thead>
-        <tr><th rowspan="2">Tap a name to play</th><th rowspan="2">Difficulty</th><th rowspan="2">Hardest shot</th><th colspan="3" id="here"></th><th colspan="2" id="here2">Skating in</th><th rowspan="2">Best 60 sec, any setup</th><th rowspan="2"></th></tr>
-        <tr><th>Streak</th><th>60 sec</th><th>Targets</th><th>Shootout</th><th>Rush</th></tr>
+        <tr><th rowspan="2">Tap a name to play</th><th rowspan="2">Difficulty</th><th rowspan="2">Hardest shot</th><th colspan="4" id="here"></th><th colspan="2" id="here2">Skating in</th><th rowspan="2">Best 60 sec, any setup</th><th rowspan="2">Matches won</th><th rowspan="2"></th></tr>
+        <tr><th>Streak</th><th>60 sec</th><th>Targets</th><th>Quick</th><th>Shootout</th><th>Rush</th></tr>
       </thead>
       <tbody id="rows"></tbody>
     </table>
@@ -81,6 +84,20 @@
     <div id="where2"><svg id="netmap" viewBox="-6 -6 312 206" role="img" aria-label="Goals and shots on net in each part of the net"></svg><div><ul id="advice"></ul>
       <table id="days"><thead><tr><th>Day</th><th>Shots</th><th>On net</th><th>Goals per shot on net</th><th>Avg mph</th><th>Hardest</th></tr></thead><tbody id="dayrows"></tbody></table></div></div>
   </section>
+  <section id="matchup" hidden aria-label="Match">
+    <header><h1>Match</h1><button class="close">Close (Esc)</button></header>
+    <div class="row" id="games"></div><p id="rules"></p>
+    <h2>Who's playing, in shooting order</h2><div class="row" id="lineup"></div>
+    <p>Everyone faces the goalie at their own difficulty, which evens things up.</p>
+    <div class="row"><button id="startmatch" class="gold">Start</button></div>
+  </section>
+  <section id="planner" hidden aria-label="Practice plan">
+    <header><h1>This week's practice for <span id="planwho"></span></h1><button class="close">Close (Esc)</button></header>
+    <ol id="plansteps"></ol><p id="planbeat"></p><div id="planpast"></div>
+    <div class="row"><button id="startplan" class="gold">Start</button></div>
+  </section>
+  <section id="go" hidden aria-label="Menu"><h1 id="gotitle"></h1><div id="gobuttons"></div><p>Clicker: Next &#9654; moves, &#9664; Back chooses</p></section>
+  <img id="pattern" hidden src="data:," alt="Calibration markers">
   <nav id="menu">
     <button data-act="players"><b>P</b> Players</button>
     <button data-act="next"><b>N</b> Next player</button>
@@ -89,11 +106,15 @@
     <button data-act="shootout"><b>3</b> Shootout</button>
     <button data-act="rush"><b>4</b> Rush</button>
     <button data-act="target"><b>5</b> Targets</button>
+    <button data-act="quick"><b>6</b> Quick release</button>
+    <button data-act="match"><b>7</b> Match</button>
+    <button data-act="plan"><b>8</b> Practice</button>
     <button data-act="report"><b>H</b> My shots</button>
     <button data-act="spot"><b>S</b> <span id="spot"></span></button>
     <button data-act="level"><b>G</b> <span id="level"></span></button>
     <button data-act="picture"><b>B</b> Picture</button>
     <button data-act="mute"><b>M</b> <span id="sound"></span></button>
+    <button data-act="setup"><b>C</b> Setup</button>
     <button data-act="full"><b>F</b> Full screen</button>
     <button data-act="export"><b>E</b> Export</button>
     <button data-act="reset"><b>R</b> Clear</button>

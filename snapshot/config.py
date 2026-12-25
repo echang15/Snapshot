@@ -4,11 +4,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FT = 0.3048
 MPH = 0.44704
+CONFIG = ROOT / "config.json"
 CALIBRATION = ROOT / "calibration.json"
 
 
 def load():
-    return json.loads((ROOT / "config.json").read_text())
+    return json.loads(CONFIG.read_text())
+
+
+def _write(path, data):
+    """Replaces the file in one go, so a crash can't leave half of it."""
+    new = path.with_suffix(".tmp")
+    new.write_text(json.dumps(data, indent=2) + "\n")
+    new.replace(path)
+
+
+def save(cfg):
+    _write(CONFIG, cfg)
 
 
 def cameras(cfg):
@@ -37,4 +49,4 @@ def load_calibration():
 def save_calibration(**entries):
     data = load_calibration()
     data.update(entries)
-    CALIBRATION.write_text(json.dumps(data, indent=2))
+    _write(CALIBRATION, data)

@@ -15,9 +15,10 @@ The arena needs a computer with a real graphics card. On a slow one the picture 
     pip install -r requirements.txt
     python -m snapshot              # mouse: hold to charge, aim, release
     python -m snapshot synthetic    # simulated camera footage through the real tracker
+    python -m snapshot setup        # set up the room and cameras, step by step
 
 Move the mouse to the top edge for the menu. Keys: `P` players, `N` next player, `1` free shoot, `2` 60 seconds,
-`3` shootout, `4` rush, `5` targets, `H` my shots, `S`/`A` next/previous shooting spot, `Space` start a rush early, `G` difficulty, `B` picture, `M` mute, `-`/`+` volume, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
+`3` shootout, `4` rush, `5` targets, `6` quick release, `7` match, `8` practice plan, `H` my shots, `S`/`A` next/previous shooting spot, `Space` start a rush early, `G` difficulty, `B` picture, `C` setup, `Esc` menu, `M` mute, `-`/`+` volume, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
 
 ## Shooting spots and modes
 
@@ -43,6 +44,36 @@ Put a puck on the pad during the countdown, watch the goalie, and shoot once at 
 follows your sideways moves a little late, and opens his legs when he pushes across. An attempt ends about 19 ft
 from the net, because the tarp itself is 15 ft away. Goals are shown again in slow motion; `Space` or a click skips the replay.
 Shots during a replay aren't counted.
+
+- **Quick release (`6`):** ten shots. The edge of the picture is red; when it turns green and beeps, shoot. The faster the puck leaves
+  your stick the more points, if it is on net, plus 50 for a goal. Shooting before 0.1 s counts as too soon and after 4 s as too slow. The time is
+  worked out from the shot's speed, so with real pucks it is only as good as the calibration and `display_lag_ms`.
+
+## Matches
+
+Press `7`, pick a game, and tap the players in shooting order. Everyone faces the goalie at their own difficulty.
+
+- **Shootout:** five attempts each, taking turns, then sudden death.
+- **H-O-R-S-E:** the first shooter calls a corner (`Space` or the clicker changes it) and has to hit its ring. If they do, everyone else must hit it
+  too or take a letter; if they miss, the call passes on. A save still counts as a hit. Five letters and you're out.
+
+## Practice plan
+
+Press `8` for this week's 25 shots: ten at each of your two weakest corners, then five rushes. The plan stays the same until Monday, and
+the mark to beat is your best from the last week you practised at the same difficulty and spot.
+
+## Clicker
+
+A USB presentation clicker (made for Logitech's; any that sends Page Up and Page Down works) runs everything from the shooting pad.
+Plug it in and click the game window once.
+
+| Button | While playing | With a menu open |
+|---|---|---|
+| Next | Get on with it: start early, skip a replay, play again, change the corner | Move the highlight |
+| Back | Open the menu | Choose |
+| Black screen, or Play | Open the menu | Close it |
+
+Setup has a page that shows what each button does.
 
 ## Difficulty
 
@@ -77,7 +108,7 @@ Press `P` to add players and see everyone's records, and `N` to hand over betwee
 
 - **Hardest shot:** any shot with a measured speed, including misses.
 - **Free shoot best:** the longest run of goals in a row.
-- **60 seconds, targets, shootout and rush bests:** the highest score in each.
+- **60 seconds, targets, quick release, shootout and rush bests:** the highest score in each.
 
 These are kept separately for each difficulty (every slider combination counts as its own), and for each spot where you choose one, because a streak against a Youth goalie isn't
 comparable to one against a Pro. Mouse and demo shots never count toward real records. Shots by "Guest" aren't saved.
@@ -108,6 +139,12 @@ about 7 ft crops the net.
 projector, and keep people out of the side camera's area. Hang the tarp loose so it swallows the puck.
 
 ## Setting up the software
+
+Run `python -m snapshot setup`, or press `C` in the game. It goes through the room's measurements, choosing cameras, the lens, calibration, light,
+the clicker and test shots, and saves as you go. It can show the calibration pattern on the game screen for you, and says when a
+changed measurement means calibrating again. After that, start with `python -m snapshot play`.
+
+The same steps by hand:
 
 1. Measure the room and edit `config.json`. All distances are in feet.
    - `puck_to_tarp_ft`, `image_width_ft`, `image_height_ft`, `image_bottom_ft` (height of the image's bottom edge)
@@ -160,7 +197,10 @@ Recalibrate whenever a camera, the projector or the tarp moves.
 | `game/goalie.js`, `rig.js`, `assets/` | The goalie: animation, skeleton, models |
 | `game/main.js` | Game loop and stats |
 | `game/rink.js` | Arena: stands, net and lights |
-| `game/boards.js`, `ice.js`, `crowd.js` | Boards and glass; ice and its reflections; fans. Edit `SPONSORS` in `boards.js` to put your own names on the boards |
+| `game/boards.js`, `ice.js`, `crowd.js` | Boards and glass; ice and its reflections; fans. Edit `SPONSORS` in `boards.js` to change the boards; sponsors' pictures are in `game/assets/sponsors/` |
+| `game/match.js`, `plans.js` | Rules of the matches; the weekly practice plan |
+| `game/clicker.js` | Presentation clicker |
+| `game/setup.html`, `setup.js`, `snapshot/bench.py` | The setup screen, and the server's side of it |
 | `game/moves.js` | The goalie's reactions and habits, which never affect scoring |
 | `game/replay.js` | Slow-motion replays and their cameras |
 | `game/feedback.js`, `report.js` | Strong and weak spots, targets; the My shots screen |

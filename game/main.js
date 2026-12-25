@@ -4,17 +4,23 @@ import { buildRink, bounce } from './rink.js';
 import { Broadcast } from './post.js';
 import { Effects } from './effects.js';
 import { Goalie, loadSkater } from './goalie.js';
-import { play, setVolume, setTension, unlock } from './audio.js';
+import { play, setVolume, setTension, soundDelay, unlock } from './audio.js';
 import { Players } from './players.js';
 import { Replay } from './replay.js';
 import { Report } from './report.js';
 import { reaction, react, Habits } from './moves.js';
-import { ZONES, TARGET, summarize, nextTarget, judge, describe } from './feedback.js';
+import { ZONES, TARGET, summarize, nextTarget, judge, describe, releasePoints } from './feedback.js';
+import { Match, GAMES } from './match.js';
+import { makePlan, progress, PLAN_SHOTS } from './plans.js';
+import { command, steer } from './clicker.js';
 
 const $ = (id) => document.getElementById(id);
 const venue = await fetch('/api/venue').then((r) => r.json());
 const SPOT_KEYS = Object.keys(SPOTS), ROUND = 60;
-const ATTEMPTS = 5, GET_SET = 6; // shootout and rush: tries per round, seconds to line up the next puck
+const GET_SET = 6; // shootout and rush: seconds to line up the next puck
+// What each mode has you do. Practice plans run several of these in a row, and matches take turns at one.
+const DRILLS = { timed: { drill: 'timed' }, shootout: { drill: 'skate', kind: 'shootout', of: 5 }, rush: { drill: 'skate', kind: 'rush', of: 5 }, target: { drill: 'aim', of: TARGET.shots }, quick: { drill: 'quick', of: 10 } };
+const TOO_SOON = 0.1, TOO_SLOW = 4; // quick release: seconds after the signal
 const store = (k, v) => { try { return v === undefined ? JSON.parse(localStorage.getItem('snapshot.' + k)) : localStorage.setItem('snapshot.' + k, JSON.stringify(v)); } catch { return null; } };
 const settings = { spot: 'front', muted: false, volume: 1, ...store('settings') };
 const PICTURE = { brightness: 100, contrast: 100, colour: 100, shadows: 0 }; // the picture as designed, on a monitor
@@ -57,7 +63,8 @@ addEventListener('resize', resize); resize();
 
 // ---- Game state
 let spotLayout, stance, live = null, trip = null, // trip: the current skate toward the net
-  mode = 'free', round = null, lamp = 0, bannerTimer;
+  mode = 'free', round = null, match = null, // round: the game being played. match: the rules and score of a head-to-head
+  lamp = 0, bannerTimer;
 const padSpot = new THREE.Vector3(venue.puckX, 0, venue.puckToTarp); // where the real puck waits
 let easeFrom = null, easeT = 0, shownPose = null, wasDown = 0, waited = 0;
 let replay = null, wipeTimer; // replay: the goal being shown again
@@ -66,7 +73,9 @@ let input = 'mouse', noticeTimer; // input: where shots come from, as the server
 let shots = []; // this session's shots, all players; the full history is on the server
 const goalieOf = (player) => { const g = goalies[player?.id ?? 'guest']; return g && dialsOf(g) ? g : 'college'; };
 const level = () => levelFor(goalieOf(players.current));
-const paused = () => players.isOpen || ['difficulty', 'picture', 'report'].some((id) => !$(id).hidden); // someone is at the keyboard, not shooting
+const PANELS = { players: 'p', difficulty: 'g', picture: 'b', report: 'h', matchup: '7', planner: '8', go: null }; // panel: the key that closes it again
+const openPanel = () => Object.keys(PANELS).find((id) => !$(id).hidden);
+const paused = () => !!openPanel() || !$('pattern').hidden; // someone is at the keyboard, not shooting
 
 /** The rink as it is drawn right now. */
 const layoutNow = () => (trip ? trip.run.at(trip.t) : spotLayout);
@@ -81,9 +90,15 @@ function reposition() {
 function takeShot({ x, y, speed, flightSpeed, age = 0, simulated }) {
   if (paused()) return;
   if (round && round.state !== 'running') return;
-  if (replay || (mode === 'target' && (live || !round.target))) return;
+  if (replay || (round?.drill === 'aim' && (live || !round.target)) || (round?.drill === 'quick' && live)) return;
   $('stage').classList.remove('menu');
-  let placeAt = () => spotLayout, elapsed = 0;
+  let placeAt = () => spotLayout, elapsed = 0, release = null;
+  if (round?.drill === 'quick') { // from the signal to the puck leaving the stick
+    const flown = simulated ? 0 : makeShot(spotLayout, x, y, flightSpeed || speed).tarpTime + age;
+    release = round.signalAt === null ? -1 : performance.now() / 1000 - flown - round.signalAt;
+    if (release < TOO_SOON) return noRelease('Too soon', 'Wait for the signal');
+    if (!simulated && !speed) release = null; // without a speed, when it left the stick is a guess
+  }
   if (trip) {
     if (live) return; // one shot per trip
     // You shot at the picture as it was when the puck left your stick: go back by the flight, the
@@ -98,7 +113,7 @@ function takeShot({ x, y, speed, flightSpeed, age = 0, simulated }) {
   // A real puck has already reached the tarp, so pick the action up from there. If the goalie's
   // move began before that, start at the beginning of the move so it can be seen.
   const t = simulated ? 0 : trip ? elapsed : Math.min(shot.tarpTime, plan.react, outcome.t);
-  live = { shot, plan, outcome, placeAt, speed, simulated, player: players.current, t, done: false, pos: null, vel: null, path: [], reaction: reaction(outcome) };
+  live = { shot, plan, outcome, placeAt, speed, simulated, release, player: players.current, t, done: false, pos: null, vel: null, path: [], reaction: reaction(outcome) };
 }
 
 function finish(s) {
@@ -113,10 +128,10 @@ function finish(s) {
   { const { x, y, z } = s.outcome.point; if (result !== 'goal') effects.spray([x, y, z + 0.12], [0, 0.5, 1.2], part === 'glove' ? 6 : 26, 1.3, 0.03); }
   const labels = { goal: 'Goal!', save: { glove: 'Glove save', blocker: 'Blocker save', pads: 'Pad save', stick: 'Stick save', skate: 'Skate save', mask: 'Off the mask' }[part] || 'Body save', post: 'Off the post', miss: part === 'traffic' ? 'Blocked in front' : 'Missed the net' };
   const aim = round?.target && judge(round.target, net.x, net.y);
-  showResult(labels[result], result === 'goal' ? 'goal' : result === 'save' ? 'save' : 'none', s.speed, aim ? aim.text : describe(s.outcome));
+  showResult(labels[result], result === 'goal' ? 'goal' : result === 'save' ? 'save' : 'none', s.speed, aim ? aim.text : round?.drill === 'quick' ? (s.release === null ? 'No speed, so no time' : `${s.release.toFixed(2)} s release`) : describe(s.outcome));
   {
     const source = s.simulated ? 'mouse' : input;
-    const row = { source, mode, goalie: goalieOf(s.player), spot: trip ? 'rush' : settings.spot, distance: Math.round(s.placeAt(0).dist / FT), x: +net.x.toFixed(3), y: +net.y.toFixed(3), mph: s.speed ? +(s.speed / MPH).toFixed(1) : null, result, part: part || '' };
+    const row = { source, mode, goalie: goalieOf(s.player), spot: trip ? 'rush' : settings.spot, distance: Math.round(s.placeAt(0).dist / FT), x: +net.x.toFixed(3), y: +net.y.toFixed(3), mph: s.speed ? +(s.speed / MPH).toFixed(1) : null, result, part: part || '', release: s.release === null ? null : +s.release.toFixed(3) };
     shots.push({ ...row, time: new Date().toISOString(), player: s.player?.id });
     players.save(s.player, 'shots', row).then((saved) => {
       if (!saved) return;
@@ -125,11 +140,11 @@ function finish(s) {
       else if (streak > 2 && streak > players.best(before, 'free')) notice(`Best goal streak: ${streak}`);
     });
     if (round) {
-      const won = aim ? aim.hit : result === 'goal';
+      const quick = round.drill === 'quick', won = aim ? aim.hit : quick ? result === 'goal' || result === 'save' : result === 'goal'; round.won = won; round.n++;
       round.streak = won ? round.streak + 1 : 0; round.hits += won; round.goals += result === 'goal'; round.shots++; if (s.simulated) round.source = 'mouse'; // one mouse shot makes it a mouse round
-      round.score += aim ? (aim.hit ? 100 + 50 * (result === 'goal') : 0) : points(result, round.streak, s.speed);
+      round.score += mode === 'plan' ? +won : quick ? releasePoints(s.release, result) : aim ? (aim.hit ? 100 + 50 * (result === 'goal') : 0) : points(result, round.streak, s.speed);
       if (aim) banner(aim.hit ? 'Hit!' : `<small>${aim.text}</small>`, 1100);
-      $('score').textContent = round.score; $('streak').textContent = round.streak < 2 ? '' : aim ? `${round.streak} in a row` : `${Math.min(round.streak, 3)}x streak`;
+      $('score').textContent = round.score; $('streak').textContent = round.streak < 2 ? '' : aim || quick || mode === 'plan' ? `${round.streak} in a row` : `${Math.min(round.streak, 3)}x streak`;
     }
   }
   drawStats();
@@ -170,39 +185,74 @@ const toRoomPoint = (place, p) => { const [x, z] = toRoom(place, p.x, p.z); retu
 
 // ---- Modes
 function banner(html, ms) { $('center').innerHTML = html; $('center').hidden = false; clearTimeout(bannerTimer); if (ms) bannerTimer = setTimeout(() => { $('center').hidden = true; }, ms); }
-function setMode(m) {
+const esc = (text) => { const e = document.createElement('i'); e.textContent = text; return e.innerHTML; };
+/** Starts a game. extra: `steps` for a practice plan. */
+function setMode(m, extra = {}) {
   mode = m; clearTimeout(bannerTimer); stopReplay(); $('center').hidden = true; $('game').hidden = m === 'free';
+  if (m !== 'match') match = null;
+  $('right').classList.toggle('vs', m === 'match'); $('versus').hidden = m !== 'match';
+  for (const e of document.querySelectorAll('#right [data-m]')) e.hidden = m !== 'free' && e.dataset.m !== m; // in a game, only its own record
   live = null; trip = null; puck.visible = false; stance = setStance(level());
-  round = m === 'free' ? null : { state: 'countdown', left: m in RUSHES ? GET_SET : 3.999, attempt: 1, score: 0, goals: 0, hits: 0, target: null, known: null, shots: 0, streak: 0, shown: null, source: input, player: players.current };
-  if (m in RUSHES) startTrip();
+  round = m === 'free' ? null : { score: 0, goals: 0, hits: 0, known: null, shots: 0, streak: 0, source: input, player: players.current, step: 0, ...extra };
+  $('score').textContent = 0; $('scoreunit').textContent = m === 'plan' ? `of ${PLAN_SHOTS}` : 'pts'; $('streak').textContent = '';
   if (m === 'target' && players.current) { const r = round; players.history().then((old) => { r.known = summarize(old); }, () => {}); } // so it can favour your weak spots
-  $('score').textContent = 0; $('streak').textContent = ''; $('unit').textContent = m === 'timed' ? 'sec' : `of ${m === 'target' ? TARGET.shots : ATTEMPTS}`; $('clock').textContent = m === 'timed' ? ROUND : 1;
+  if (round) beginDrill(m === 'plan' ? extra.steps[0] : m === 'match' ? turnDrill() : DRILLS[m]);
 }
-function startTrip() { trip = { run: makeRush(mode, venue, level()), t: 0, pace: 1, stride: 0 }; stance = setStance(level()); live = null; puck.visible = false; }
+function beginDrill({ drill, kind, of, zone }) {
+  const skating = drill === 'skate';
+  Object.assign(round, { drill, kind, of, zone, n: 0, attempt: 1, won: false, target: null, signalAt: null, wait: 1.5 + Math.random() * 3, state: 'countdown', shown: null, left: skating ? GET_SET : mode === 'plan' ? 6.999 : 3.999 });
+  live = null; trip = null; puck.visible = false; if (skating) startTrip();
+  $('unit').textContent = drill === 'timed' ? 'sec' : `of ${of}`; $('clock').textContent = drill === 'timed' ? ROUND : 1;
+}
+function startTrip() { trip = { run: makeRush(round.kind, venue, level()), t: 0, pace: 1, stride: 0 }; stance = setStance(level()); live = null; puck.visible = false; }
+/** What is about to happen, for the countdown. */
+function introduce() {
+  if (match) return match.game === 'horse' ? `<small>${esc(match.current.name)} calls first</small>` : `${round.said ? `<small>${esc(round.said)}</small>` : ''}<small>${esc(match.current.name)}${match.sudden ? ', sudden death' : `, attempt ${match.current.taken + 1} of 5`}</small>`;
+  const step = mode === 'plan' ? round.steps[round.step] : null, lead = step ? `<small>Step ${round.step + 1} of ${round.steps.length}: ${step.label}, ${step.of} shots, ${step.goal}</small>` : '';
+  return lead + (round.drill === 'skate' ? `<small>${RUSHES[round.kind]}, attempt ${round.attempt} of ${round.of}</small>` : round.drill === 'quick' ? '<small>Wait for green, then shoot as fast as you can</small>' : '');
+}
 
 function tickRound(dt) {
   if (!round || round.state === 'over' || paused()) return;
-  if (mode in RUSHES) return tickTrip(dt);
+  if (round.drill === 'skate') return tickTrip(dt);
   round.left -= dt;
   if (round.state === 'countdown') {
     const c = Math.floor(round.left);
-    if (c !== round.shown && c > 0) { round.shown = c; banner(c); play('beep'); }
-    if (round.left <= 1) { round.state = 'running'; round.left = ROUND; banner('Shoot!', 700); }
+    if (c !== round.shown && c > 0) { round.shown = c; banner(c + introduce()); play('beep'); }
+    if (round.left <= 1) { round.state = 'running'; round.left = ROUND; if (round.drill === 'quick') $('center').hidden = true; else banner('Shoot!', 700); }
     return;
   }
-  if (mode === 'target') {
-    if (live || round.target) return;
-    if (round.shots >= TARGET.shots) return endRound();
-    round.target = nextTarget(round.known || summarize(mine()), round.last); round.last = round.target; $('clock').textContent = round.shots + 1; return;
+  if (round.drill === 'timed') {
+    $('clock').textContent = Math.max(0, Math.ceil(round.left));
+    if (round.left <= 0 && !(live && !live.done)) endRound(); // a shot already in the air at the buzzer still counts
+    return;
   }
-  $('clock').textContent = Math.max(0, Math.ceil(round.left));
-  if (round.left <= 0 && !(live && !live.done)) endRound(); // a shot already in the air at the buzzer still counts
+  if (live) return;
+  if (round.n >= round.of) return drillDone();
+  if (round.drill === 'quick') return tickSignal(dt);
+  if (round.target) return;
+  round.target = match ? match.zone : round.zone || nextTarget(round.known || summarize(mine()), round.last); round.last = round.target; $('clock').textContent = round.n + 1;
+}
+function tickSignal(dt) {
+  const now = performance.now() / 1000;
+  if (round.signalAt === null) {
+    $('clock').textContent = round.n + 1;
+    if ((round.wait -= dt) > 0) return;
+    // Your time starts when you could first hear or see it, not when it was sent.
+    const heard = soundDelay(); play('go'); round.signalAt = now + (input === 'mouse' ? 0 : Math.min(heard, venue.displayLag));
+  } else if (now > round.signalAt + TOO_SLOW + 0.6) noRelease('Too slow', `More than ${TOO_SLOW} seconds`); // the extra is for a puck still being tracked
+}
+function noRelease(text, why) { round.n++; round.shots++; round.streak = 0; $('streak').textContent = ''; showResult(text, 'none', null, why); banner(`<small>${text}</small>`, 1300); nextSignal(); }
+function nextSignal() { round.signalAt = null; round.wait = 4 + Math.random() * 3; } // time to put the next puck down
+function drillDone() {
+  if (mode !== 'plan' || round.step === round.steps.length - 1) return endRound();
+  beginDrill(round.steps[++round.step]);
 }
 
 function tickTrip(dt) {
   if (round.state === 'countdown') {
     round.left -= dt; const c = Math.ceil(round.left);
-    if (c !== round.shown && c > 0) { round.shown = c; banner(`${c}<small>${RUSHES[mode]}, attempt ${round.attempt} of ${ATTEMPTS}</small><small>Puck on the pad. Shoot whenever you see an opening.</small>`); }
+    if (c !== round.shown && c > 0) { round.shown = c; banner(`${c}${introduce()}<small>Puck on the pad. Shoot whenever you see an opening.</small>`); }
     if (round.left <= 0) { round.state = 'running'; $('center').hidden = true; play('whistle'); }
     return;
   }
@@ -222,8 +272,37 @@ function tickTrip(dt) {
   if (trip.over > 2.2 || (live?.done && live.t > live.outcome.t + 2.2)) nextTrip();
 }
 function nextTrip() {
-  if (round.attempt === ATTEMPTS) return endRound();
+  if (match) return nextTurn();
+  if (round.attempt >= round.of) return drillDone();
   round.attempt++; $('clock').textContent = round.attempt; round.state = 'countdown'; round.left = GET_SET; round.shown = null; startTrip();
+}
+
+// ---- Head to head
+const turnDrill = () => (match.game === 'duel' ? { drill: 'skate', kind: 'shootout', of: 1 } : { drill: 'aim', of: Infinity });
+function startMatch(game, ids) {
+  match = new Match(game, ids.map((id) => players.list.find((p) => p.id === id)).filter(Boolean));
+  if (match.people.length < 2) { match = null; return; }
+  step(match.current); setMode('match'); drawVersus();
+}
+const step = (person) => { const p = players.list.find((q) => q.id === person.id); if (p) players.select(p); };
+/** The shooter's attempt is over: score it and bring up whoever is next. */
+function nextTurn() {
+  const said = match.play(round.won); round.won = false; round.said = said; drawVersus();
+  if (match.winner) return endMatch(said);
+  step(match.current); drawVersus();
+  if (match.game === 'duel') beginDrill(turnDrill()); else { round.streak = 0; banner(`<small>${esc(said)}</small>`, 2600); }
+}
+function drawVersus() {
+  $('versus').replaceChildren(...match.people.map((p) => {
+    const row = document.createElement('div'), name = document.createElement('b'), score = document.createElement('b'), marks = document.createElement('small'); row.className = p.out ? 'out' : p === match.current && !match.winner ? 'on' : '';
+    name.textContent = p.name; score.textContent = match.game === 'duel' ? p.goals : ''; marks.textContent = match.game === 'duel' ? p.marks.map((m) => (m ? '●' : '○')).join('') : match.letters(p) || '-'; row.append(name, score, marks); return row;
+  }));
+}
+function endMatch(said) {
+  round.state = 'over'; round.target = null; const { source } = round;
+  banner(`${esc(match.winner.name)} wins!<small>${esc(said)}</small><small>${match.people.map((p) => `${esc(p.name)} ${match.game === 'duel' ? p.goals : match.letters(p) || 'no letters'}`).join(' &nbsp; ')}</small><small>Next or Space: rematch &nbsp; 1: free shoot</small>`);
+  for (const p of match.people) players.save(players.list.find((q) => q.id === p.id), 'rounds', { source, mode, goalie: goalieOf(p), spot: match.game === 'duel' ? 'rush' : settings.spot, distance: Math.round(spotLayout.dist / FT), score: +(p === match.winner), goals: p.goals, shots: p.taken });
+  play('horn'); play('cheer'); rink.cheer();
 }
 
 /** Sweeps the team colours across the screen, and changes the picture behind them. */
@@ -236,10 +315,10 @@ function endReplay() { if (!replay || replay.leaving) return; replay.leaving = t
 
 function endRound() {
   round.state = 'over';
-  const { player, score, goals, shots: n, source } = round, old = player && source === input ? players.best(player, mode) : null;
-  const line = !n ? 'No shots taken' : !player ? 'Playing as a guest, so not saved' : score > (old || 0) ? 'New personal best' : `Personal best: ${old || 0}`;
-  const key = { timed: 2, shootout: 3, rush: 4, target: 5 }[mode];
-  banner(`${score} points<small>${mode === 'target' ? `${round.hits} of ${n} on target` : `${goals} goals on ${n} shots`}</small><small>${line}</small><small>${key}: play again &nbsp; N: next player &nbsp; 1: free shoot</small>`);
+  const { player, score, goals, shots: n, source } = round, old = player && source === input ? mode === 'plan' ? round.beat : players.best(player, mode) : null;
+  const line = mode === 'plan' && player && n ? (old === null ? 'Your mark to beat next week' : score > old ? `You beat last time's ${old}!` : `Last time: ${old}. Try again before Monday`) : !n ? 'No shots taken' : !player ? 'Playing as a guest, so not saved' : score > (old || 0) ? 'New personal best' : `Personal best: ${old || 0}`;
+  const key = { timed: 2, shootout: 3, rush: 4, target: 5, quick: 6, plan: 8 }[mode];
+  banner(`${mode === 'plan' ? `${score} of ${PLAN_SHOTS}` : `${score} points`}<small>${mode === 'quick' ? `${round.hits} of ${n} on net in time, ${goals} goals` : mode === 'plan' ? round.steps.map((q) => q.label).join(', ') : mode === 'target' ? `${round.hits} of ${n} on target` : `${goals} goals on ${n} shots`}</small><small>${line}</small><small>Next or ${key}: play again &nbsp; N: next player &nbsp; 1: free shoot</small>`);
   if (n) players.save(player, 'rounds', { source, mode, goalie: goalieOf(player), spot: mode in RUSHES ? 'rush' : settings.spot, distance: Math.round(spotLayout.dist / FT), score, goals, shots: n });
   play('buzzer');
 }
@@ -304,7 +383,7 @@ function notice(text, bad) {
 const players = new Players({
   spot: () => settings.spot, goalieOf, onNotice: notice, onDifficulty: () => openDifficulty(),
   onRemove: (p) => { delete goalies[p.id]; store('goalies', goalies); },
-  onChange: () => { reposition(); if (round?.state === 'over') setMode(mode); drawStats(); showResult('Ready', '', null); },
+  onChange: () => { reposition(); if (round?.state === 'over') setMode(DRILLS[mode] ? mode : 'free'); drawStats(); showResult('Ready', '', null); },
 });
 const mine = () => shots.filter((q) => q.player === players.current?.id);
 const report = new Report({ session: mine, history: async () => (players.current ? players.history() : null), name: () => players.current?.name ?? 'Guest' });
@@ -341,23 +420,80 @@ const actions = {
   mute: () => changeSound({ muted: !settings.muted }), louder: () => changeVolume(0.2), quieter: () => changeVolume(-0.2),
   players: () => { if (!midRound()) players.open(); },
   next: () => { if (!midRound()) players.next(); },
-  free: () => setMode('free'), timed: () => setMode('timed'), shootout: () => setMode('shootout'), rush: () => setMode('rush'), target: () => setMode('target'),
+  free: () => setMode('free'), timed: () => setMode('timed'), shootout: () => setMode('shootout'), rush: () => setMode('rush'), target: () => setMode('target'), quick: () => setMode('quick'),
+  match: () => { if (!midRound()) openMatchup(); }, plan: () => { if (!midRound()) openPlanner(); }, setup: () => window.open('/setup.html', 'setup'),
   picture: () => { $('picture').hidden = false; }, report: () => { if (!midRound()) report.open(); },
   level: () => { if (!midRound()) openDifficulty(); },
   spot: () => changeSpot(1), spotBack: () => changeSpot(-1),
-  go: () => { if (replay) return endReplay(); if (trip && round.state === 'countdown') round.left = Math.min(round.left, 1); }, // ready early
-  full: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()),
+  go: () => { // get on with it: skip the replay, start early, call another corner, or play again
+    if (replay) endReplay();
+    else if (round?.state === 'over') again();
+    else if (trip && round.state === 'countdown') round.left = Math.min(round.left, 1);
+    else if (match?.calling && round.state === 'running' && !live) { match.callNext(); round.target = match.zone; }
+  },
+  // Where the browser allows it, Escape is kept for the menu, because some clickers send it. Hold it to leave full screen.
+  full: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().then(() => navigator.keyboard?.lock?.(['Escape'])).catch(() => {})),
   export: exportCsv,
   reset: () => { shots = shots.filter((q) => q.player !== players.current?.id); drawStats(); showResult('Ready', '', null); },
 };
-const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', b: 'picture', h: 'report', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next', m: 'mute', '-': 'quieter', '=': 'louder', '+': 'louder' };
+const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', c: 'setup', b: 'picture', h: 'report', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next', m: 'mute', '-': 'quieter', '=': 'louder', '+': 'louder' };
 addEventListener('keydown', (e) => { unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (!$('difficulty').hidden) { if (e.key === 'Escape' || e.key.toLowerCase() === 'g') closeDifficulty(); return; }
-  for (const [id, key] of [['picture', 'b'], ['report', 'h']]) if (!$(id).hidden) { if (e.key === 'Escape' || e.key.toLowerCase() === key) closePanel(id); return; }
-  if (players.isOpen) { if (e.key === 'Escape' || (e.key.toLowerCase() === 'p' && e.target.tagName !== 'INPUT')) players.close(); return; }
-  const a = keys[e.key.toLowerCase()]; if (a) { e.preventDefault(); actions[a](); } });
+  const id = openPanel(), key = e.key.toLowerCase(), typing = e.target.tagName === 'INPUT' && e.target.type !== 'range', cmd = command(e);
+  if (cmd && !(typing && key === '.')) { e.preventDefault(); return clicker(cmd); }
+  if (id) { if (key === 'escape' || (key === PANELS[id] && !typing)) closePanel(id); return; }
+  if (key === 'escape') return openGo();
+  const a = keys[key]; if (a) { e.preventDefault(); actions[a](); } });
+/** A press on the presentation clicker. */
+function clicker(cmd) {
+  const id = openPanel(); $('stage').classList.remove('menu');
+  if (id) return cmd === 'menu' ? closePanel(id) : steer($(id), cmd);
+  if (cmd === 'next' && (round || replay)) actions.go(); else openGo();
+}
+function again() { if (match) startMatch(match.game, match.people.map((p) => p.id)); else if (mode === 'plan') openPlanner(); else setMode(mode); }
+
+// ---- The clicker's menu
+function openGo() {
+  const done = (f) => () => { closePanel('go'); f(); }, stay = (f) => () => { f(); fill(); };
+  const item = (text, run) => [text, run];
+  const fill = () => {
+    const at = [...$('gobuttons').children].indexOf(document.activeElement), sound = item($('sound').textContent, stay(actions.mute));
+    $('gotitle').textContent = players.current?.name ?? 'Guest';
+    const list = midRound() ? [item('Keep playing', done(() => {})), item('End this game', done(() => setMode('free'))), sound] : [
+      ...(round ? [item('Play again', done(again))] : []), item('Free shoot', done(actions.free)), item('60 seconds', done(actions.timed)), item('Shootout', done(actions.shootout)), item('Rush', done(actions.rush)), item('Targets', done(actions.target)), item('Quick release', done(actions.quick)),
+      item('Match', done(actions.match)), item('Practice plan', done(actions.plan)), ...(players.list.length ? [item('Next player', stay(() => { if (round) setMode('free'); players.next(); }))] : []), item(`From: ${SPOTS[settings.spot].label}`, stay(actions.spot)), item(`Goalie: ${level().label}`, done(actions.level)), item('My shots', done(actions.report)), sound, item('Close', done(() => {}))];
+    $('gobuttons').replaceChildren(...list.map(([text, run]) => { const b = document.createElement('button'); b.textContent = text; b.addEventListener('click', run); return b; }));
+    $('gobuttons').children[Math.max(0, at)]?.focus({ focusVisible: true });
+  };
+  $('go').hidden = false; fill();
+}
+
+// ---- Match and practice panels
+let lineup = [], game = 'duel';
+function openMatchup() { lineup = lineup.filter((id) => players.list.some((p) => p.id === id)); $('matchup').hidden = false; drawMatchup(); }
+function drawMatchup() {
+  const button = (text, on, run) => { const b = document.createElement('button'); b.textContent = text; b.setAttribute('aria-pressed', on); b.addEventListener('click', () => { const box = b.parentElement, i = [...box.children].indexOf(b); run(); drawMatchup(); $(box.id).children[i]?.focus(); }); return b; };
+  $('games').replaceChildren(...Object.entries(GAMES).map(([id, g]) => button(g.label, id === game, () => { game = id; }))); $('rules').textContent = GAMES[game].about;
+  $('lineup').replaceChildren(...players.list.map((p) => { const at = lineup.indexOf(p.id); return button(at < 0 ? p.name : `${at + 1}. ${p.name}`, at >= 0, () => { lineup = at < 0 ? [...lineup, p.id] : lineup.filter((id) => id !== p.id); }); }));
+  if (players.list.length < 2) $('lineup').textContent = 'Add at least two players first (P).';
+  $('startmatch').disabled = lineup.length < 2;
+}
+$('startmatch').addEventListener('click', () => { closePanel('matchup'); startMatch(game, lineup); });
+
+let plan = null;
+async function openPlanner() {
+  const who = players.current; plan = null; $('planner').hidden = false; $('startplan').disabled = true; $('planwho').textContent = who?.name ?? 'Guest'; $('plansteps').replaceChildren(); $('planpast').replaceChildren(); $('planbeat').textContent = 'Loading...';
+  let old = mine(), rounds = [];
+  try { if (who) [old, rounds] = await Promise.all([players.history(), players.rounds('plan')]); } catch (e) { $('planbeat').textContent = `Saved shots couldn't be loaded: ${e.message}`; return; }
+  if (players.current !== who) return;
+  const { best, beat, weeks } = progress(rounds, goalieOf(who), settings.spot); plan = { steps: makePlan(old), beat };
+  $('plansteps').replaceChildren(...plan.steps.map((s) => { const li = document.createElement('li'), b = document.createElement('b'); b.textContent = s.label; li.append(b, `: ${s.of} shots, ${s.goal}`); return li; }));
+  $('planbeat').textContent = !who ? 'Add yourself as a player (P) to keep your results.' : beat === null ? (best === null ? `Set your first mark out of ${PLAN_SHOTS}.` : `Best this week: ${best} of ${PLAN_SHOTS}. That's the mark to beat next week.`) : `To beat: ${beat} of ${PLAN_SHOTS}.${best === null ? '' : ` Best this week: ${best}.${best > beat ? ' Done!' : ''}`}`;
+  $('planpast').replaceChildren(...weeks.map((w) => { const d = document.createElement('div'), b = document.createElement('b'); b.textContent = w.score; d.append(b, `week of ${w.week.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`); return d; }));
+  $('startplan').disabled = false; $('startplan').focus({ focusVisible: true });
+}
+$('startplan').addEventListener('click', () => { if (!plan) return; const { steps, beat } = plan; closePanel('planner'); setMode('plan', { steps, beat }); });
 const closePanel = (id) => { $(id).hidden = true; document.activeElement?.blur(); };
-for (const id of ['picture', 'report']) $(id).querySelector('.close').addEventListener('click', () => closePanel(id));
+for (const id of ['picture', 'report', 'matchup', 'planner']) $(id).querySelector('.close').addEventListener('click', () => closePanel(id));
 $('menu').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { actions[b.dataset.act](); b.blur(); } });
 let idle; const wake = (e) => {
   // The menu opens from the top edge, above the crossbar, so it never blocks a mouse shot.
@@ -375,12 +511,16 @@ addEventListener('pointerup', (e) => {
   takeShot({ x: ((e.clientX - b.left) / b.width - 0.5) * venue.imageWidth, y: venue.imageBottom + (1 - (e.clientY - b.top) / b.height) * venue.imageHeight, speed: mph * MPH, simulated: true });
 });
 
+/** Fills the picture with the calibration pattern while setup looks for it. */
+function showPattern(what) { const p = $('pattern'); if (what && !p.src.endsWith('.png')) p.src = '/api/pattern.png'; p.hidden = !what; }
 function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws`), link = $('link');
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
-    if (m.type === 'hello') { input = m.source === 'cameras' ? 'camera' : m.source; players.load(input); link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
+    if (m.type === 'hello') { showPattern(m.show); const was = input; input = m.source === 'cameras' ? 'camera' : m.source; if (was !== input) leaveRound(); players.load(input); link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
     else if (m.type === 'shot') takeShot({ x: m.x, y: m.y, speed: m.speed, flightSpeed: m.flight_speed, age: m.age });
+    else if (m.type === 'show') showPattern(m.what);
+    else if (m.type === 'venue') location.reload(); // the room was measured again in setup
     else if (m.type === 'unseen') showResult('Shot not located', 'none', m.speed);
   };
   ws.onclose = () => { link.className = 'bad'; link.textContent = 'Tracker disconnected'; setTimeout(connect, 1500); };
@@ -400,7 +540,7 @@ renderer.setAnimationLoop((now) => {
     const s = live; s.t += dt;
     if (!s.done && s.t >= s.outcome.t) finish(s);
     if (s.done) { movePuck(s, dt); s.path.push({ t: s.t, trip: trip?.t, at: puckOnRink(s) }); }
-    if (!trip && s.t > s.outcome.t + 2.2) { live = null; if (round) round.target = null; stance = setStance(level()); easeFrom = shownPose; easeT = 0; }
+    if (!trip && s.t > s.outcome.t + 2.2) { live = null; if (round && round.state !== 'over') { round.target = null; if (round.drill === 'quick') nextSignal(); else if (match) nextTurn(); } stance = setStance(level()); easeFrom = shownPose; easeT = 0; }
   }
   // A replay shows an earlier moment, more slowly; everything below draws whichever moment this is.
   const seen = replay?.now(), place = replay ? trip.run.at(seen.trip) : layoutNow(), at = replay ? replay.t : live?.t, step = replay ? replay.dt : dt;
@@ -431,7 +571,7 @@ renderer.setAnimationLoop((now) => {
   skater.visible = place.trafficZ !== undefined;
   if (skater.visible) { skater.position.set(place.trafficX + stance.traffic, 0, place.trafficZ); skater.rotation.y = Math.sin(now / 900) * 0.03; }
   $('stage').classList.toggle('clear', !!trip && round.state === 'running' && !live && !trip.missed); // nothing in front of the net while you look for a hole
-  $('where').textContent = `${trip ? RUSHES[mode] : SPOTS[settings.spot].label}, ${Math.round(place.dist / FT)} ft`;
+  $('where').textContent = `${trip ? RUSHES[round.kind] : SPOTS[settings.spot].label}, ${Math.round(place.dist / FT)} ft`;
   goalie.update(pose, place.goalieX, place.goalieZ, now / 1000, puck.visible ? puck.position : padSpot);
   lamp = Math.max(0, lamp - dt / 3); rink.setLamp(lamp > 0 ? Math.min(1, lamp * 3) * (0.6 + 0.4 * Math.sin(now / 60)) : 0);
   const s = live, fast = s && !replay && (s.done ? s.vel?.length() > 6 : true);
@@ -439,7 +579,9 @@ renderer.setAnimationLoop((now) => {
   tv.goal = lamp * (0.5 + 0.5 * Math.sin(now / 60)); rink.update(now / 1000, step);
   ring.visible = !!round?.target && round.state === 'running' && !live?.done;
   if (ring.visible) { const z = ZONES[round.target]; ring.position.set(z.x, z.y, 0.02); ring.scale.setScalar(1 + 0.03 * Math.sin(now / 160)); }
-  if ($('aim').hidden === ring.visible) $('aim').hidden = !ring.visible; if (ring.visible) $('aim').textContent = ZONES[round.target].label;
-  setTension(replay ? 0.5 : trip && round.state === 'running' ? Math.max(0, 1 - (place.dist / FT - 19) / 65) : mode === 'timed' && round.state === 'running' && round.left < 10 ? 1 : 0);
+  const signal = round?.drill === 'quick' && round.state === 'running' && !live ? (round.signalAt === null ? 'wait' : 'go') : '';
+  $('light').hidden = !signal; $('light').className = $('aim').className = signal; $('aim').hidden = !ring.visible && !signal;
+  if (signal) $('aim').textContent = signal === 'go' ? 'Shoot!' : 'Get set'; else if (ring.visible) $('aim').textContent = `${match ? `${match.current.name} ${match.calling ? 'calls' : 'must hit'}: ` : ''}${ZONES[round.target].label}`;
+  setTension(replay ? 0.5 : trip && round.state === 'running' ? Math.max(0, 1 - (place.dist / FT - 19) / 65) : mode === 'timed' && round?.state === 'running' && round.left < 10 ? 1 : 0);
   tv.render(now / 1000, replay ? replay.shoot(camera, place, seen.puck) : place.dist);
 });

@@ -142,3 +142,29 @@ def test_target_rounds_keep_their_own_best(store):
     store.add_round(p, {**SETUP, "mode": "target", "score": 650, "goals": 2, "shots": 10})
     best = store.player(p, "camera")["best"]
     assert best["target"][0]["score"] == 650 and best["timed"] == []
+
+
+def test_release_times_and_matches_are_kept(store):
+    p = store.add("Ann")
+    shoot(store, p, "goal", mode="quick", release=0.62)
+    shoot(store, p, "save")
+    assert [s["release"] for s in store.history(p, "camera")] == [0.62, None]
+    for won in (1, 0, 1):
+        store.add_round(p, {**SETUP, "mode": "match", "score": won, "goals": 2, "shots": 5})
+    store.add_round(p, {**SETUP, "mode": "plan", "score": 14, "goals": 6, "shots": 25})
+    who = store.player(p, "camera")
+    assert (who["matches"], who["won"]) == (3, 2) and "match" not in who["best"]
+    assert [(r["score"], r["shots"]) for r in store.rounds(p, "camera", "plan")] == [(14, 25)]
+
+
+def test_older_databases_gain_the_release_column(tmp_path):
+    db = tmp_path / "old.db"
+    s = Store(db)
+    p = s.add("Ann")
+    shoot(s, p, "goal")
+    with s.db:
+        s.db.execute("ALTER TABLE shots DROP COLUMN release")
+    s.db.close()
+    s = Store(db)
+    shoot(s, p, "goal", mode="quick", release=0.5)
+    assert [q["release"] for q in s.history(p, "camera")] == [None, 0.5]

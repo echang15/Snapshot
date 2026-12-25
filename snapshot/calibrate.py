@@ -70,6 +70,35 @@ def lens_for(name):
     return load_calibration().get(f"lens_{name}")
 
 
+def new_view(found, views):
+    """Whether this view of the board differs clearly from the ones already kept."""
+    spot = lambda v: np.array([*v[1].mean(0), *v[1].std(0) * 2])
+    return all(np.linalg.norm(spot(found) - spot(v)) > 60 for v in views)
+
+
+# ---- Saved planes. Each remembers the measurements it was made with, to notice when they change.
+def _basis(cfg, name):
+    return cfg["side_marks_ft"] if name == "side" else [cfg["venue"][k] for k in ("image_width_ft", "image_height_ft", "image_bottom_ft")]
+
+
+def save_plane(cfg, name, entry):
+    save_calibration(**{name: {**entry, "for": _basis(cfg, name)}})
+
+
+def stale(cfg, name, cal):
+    """The camera must be calibrated again: its measurements or its lens have changed since."""
+    entry = cal[name]
+    return entry.get("for", _basis(cfg, name)) != _basis(cfg, name) or entry["lens"] != cal.get(f"lens_{name}")
+
+
+def click_targets(cfg, name):
+    """What to mark by hand, in order: positions in metres, and labels."""
+    if name == "tarp":
+        return image_corners_m(cfg), [f"{c} corner of the picture" for c in ("top-left", "top-right", "bottom-right", "bottom-left")]
+    marks = cfg["side_marks_ft"]
+    return [[d * FT, h * FT] for d, h in marks], [f"{d:g} ft from the tarp, {h:g} ft up" if h else f"{d:g} ft from the tarp, on the floor" for d, h in marks]
+
+
 def calibrate_lens(cfg, name):
     print("Take the IR filter off and open http://localhost:8000/lens.html full screen on a laptop.\n"
           "Slowly move the camera: near and far, tilted each way, with the pattern in every corner of the view.")
@@ -79,10 +108,8 @@ def calibrate_lens(cfg, name):
         if ok:
             gray = to_gray(frame)
             found = find_board(gray)
-            if found:
-                spot = np.array([*found[1].mean(0), *found[1].std(0) * 2])
-                if all(np.linalg.norm(spot - other) > 60 for *_, other in views):  # only clearly new views
-                    views.append((*found, spot))
+            if found and new_view(found, views):
+                views.append(found)
             shown = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
             for p in found[1] if found else []:
                 cv2.circle(shown, tuple(int(v) for v in p), 5, (0, 220, 255), 2)
@@ -119,11 +146,12 @@ def calibrate_tarp_auto(cfg):
     cap.release()
     cv2.destroyAllWindows()
     entry, err = solved
-    save_calibration(tarp=entry)
+    save_plane(cfg, "tarp", entry)
     print(f"Tarp camera calibrated. Average error {err * 100:.1f} cm (under 1 cm is good).")
 
 
-def calibrate_by_clicking(cfg, name, points, labels):
+def calibrate_by_clicking(cfg, name):
+    points, labels = click_targets(cfg, name)
     cap = open_camera(cfg["cameras"][name])
     title, clicks = f"{name} camera", []
     cv2.namedWindow(title)
@@ -150,16 +178,5 @@ def calibrate_by_clicking(cfg, name, points, labels):
     solved = fit_plane(clicks, points, lens_for(name))
     if solved is None:
         raise SystemExit("Those four points don't form a usable rectangle. Try again.")
-    save_calibration(**{name: solved[0]})
+    save_plane(cfg, name, solved[0])
     print(f"{name.capitalize()} camera calibrated.")
-
-
-def calibrate_tarp_click(cfg):
-    calibrate_by_clicking(cfg, "tarp", image_corners_m(cfg),
-                          [f"{c} corner of the projected image" for c in ("top-left", "top-right", "bottom-right", "bottom-left")])
-
-
-def calibrate_side(cfg):
-    marks = cfg["side_marks_ft"]
-    calibrate_by_clicking(cfg, "side", [[d * FT, h * FT] for d, h in marks],
-                          [f"{d:g} ft from the tarp, {h:g} ft up" for d, h in marks])

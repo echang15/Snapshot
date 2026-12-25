@@ -31,6 +31,8 @@ export function unlock() {
   }
   ctx.resume();
 }
+/** Seconds until a sound played now is heard. Infinite when there is none. */
+export const soundDelay = () => (ctx?.state === 'running' && level > 0 ? (ctx.baseLatency || 0) + (ctx.outputLatency || 0) : Infinity);
 function startCrowd(buffer) {
   const s = ctx.createBufferSource(); s.buffer = buffer; s.loop = true;
   murmur = ctx.createGain(); murmur.gain.value = 0; murmur.gain.setTargetAtTime(0.16, ctx.currentTime, 1.5); s.connect(murmur); murmur.connect(out); s.start();
@@ -38,9 +40,10 @@ function startCrowd(buffer) {
 /** rate: 0.5 plays it at half speed. delay: seconds from now. */
 export function play(name, { gain = 1, rate = 1, delay = 0 } = {}) {
   if (!ctx || ctx.state !== 'running') return;
-  if (name === 'beep') {
-    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime; o.frequency.value = 880; g.gain.setValueAtTime(0.16, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-    o.connect(g); g.connect(out); g.connect(echo); o.start(); o.stop(t + 0.15); return;
+  if (name === 'beep' || name === 'go') {
+    const go = name === 'go';
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime; o.type = go ? 'square' : 'sine'; o.frequency.value = go ? 1320 : 880; g.gain.setValueAtTime(go ? 0.22 : 0.16, t); g.gain.exponentialRampToValueAtTime(0.001, t + (go ? 0.4 : 0.14));
+    o.connect(g); g.connect(out); g.connect(echo); o.start(); o.stop(t + 0.45); return;
   }
   const [files, loud, wet] = EVENTS[name], b = clips[files[Math.random() * files.length | 0]]; if (!b) return;
   const s = ctx.createBufferSource(), g = ctx.createGain(), w = ctx.createGain();

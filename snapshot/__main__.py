@@ -10,6 +10,7 @@ def main():
     sub.add_parser("mouse", help="play with the mouse, no cameras (default)")
     sub.add_parser("play", help="play with the cameras")
     sub.add_parser("synthetic", help="demo: simulated camera footage through the real tracker")
+    sub.add_parser("setup", help="set up the room and cameras on screen, step by step")
     sub.add_parser("cameras", help="list connected cameras")
     c = sub.add_parser("calibrate", help="calibrate a camera")
     c.add_argument("camera", choices=["tarp", "side"])
@@ -35,16 +36,14 @@ def main():
         calibrate_lens(cfg, a.camera)
     elif a.cmd == "calibrate":
         from . import calibrate
-        if a.camera == "side":
-            calibrate.calibrate_side(cfg)
-        elif a.click:
-            calibrate.calibrate_tarp_click(cfg)
+        if a.camera == "side" or a.click:
+            calibrate.calibrate_by_clicking(cfg, a.camera)
         else:
             calibrate.calibrate_tarp_auto(cfg)
     else:
         from .server import serve
         source = {None: "mouse", "play": "cameras"}.get(a.cmd, a.cmd)
-        serve(cfg, source, getattr(a, "name", None), not a.no_browser)
+        serve(cfg, "mouse" if source == "setup" else source, getattr(a, "name", None), not a.no_browser, page="/setup.html" if source == "setup" else "/")
 
 
 if __name__ == "__main__":

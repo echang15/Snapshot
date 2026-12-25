@@ -24,8 +24,8 @@ CREATE INDEX IF NOT EXISTS rounds_by_player ON rounds(player_id, source);
 """
 # Mouse and demo shots are kept apart from real ones, so they can never set a real record.
 SOURCES = {"camera", "mouse", "synthetic", "replay"}
-MODES, RESULTS = {"free", "timed", "shootout", "rush", "target"}, {"goal", "save", "post", "miss"}
-SCORED = ("timed", "shootout", "rush", "target")  # modes that end with a score; free shoot counts goal streaks
+MODES, RESULTS = {"free", "timed", "shootout", "rush", "target", "quick", "plan", "match"}, {"goal", "save", "post", "miss"}
+SCORED = ("timed", "shootout", "rush", "target", "quick")  # modes that end with a score; free shoot counts goal streaks
 # A preset, or custom-<size>-<reactions>-<quickness>-<positioning>-<skating speed>. See DIALS in game/sim.js.
 GOALIE = re.compile(r"beginner|kids|youth|junior|college|pro|custom-(\d{2,3})(-([1-9]|10)){3}-(\d{2,3})")
 SPOTS = {"front", "slot", "highSlot", "leftCircle", "rightCircle", "leftPoint", "rightPoint", "rush"}
@@ -69,6 +69,8 @@ class Store:
                 if "spot" not in [c["name"] for c in self.db.execute(f"PRAGMA table_info({table})")]:
                     self.db.execute(f"ALTER TABLE {table} ADD COLUMN spot TEXT NOT NULL DEFAULT 'front'")
                     self.db.execute(f"UPDATE {table} SET spot = {OLD_SPOTS}")
+            if "release" not in [c["name"] for c in self.db.execute("PRAGMA table_info(shots)")]:
+                self.db.execute("ALTER TABLE shots ADD COLUMN release REAL")  # seconds from the signal, in quick release
 
     def _name(self, name):
         name = " ".join(name.split()) if isinstance(name, str) else ""
@@ -114,7 +116,8 @@ class Store:
             raise Invalid("Bad part")
         self._insert("shots", player_id, d, {
             "x": number(d, "x", -50, 50), "y": number(d, "y", -50, 50), "mph": number(d, "mph", 0, 150, optional=True),
-            "result": choice(d, "result", RESULTS), "part": part})
+            "result": choice(d, "result", RESULTS), "part": part,
+            "release": number(d, "release", 0, 10, optional=True)})
 
     def add_round(self, player_id, d):
         self._insert("rounds", player_id, d, {k: int(number(d, k, 0, 1e6)) for k in ("score", "goals", "shots")})
@@ -142,23 +145,32 @@ class Store:
                 key = goalie, spot
                 streaks[key] = max(streaks.get(key, 0), sum(1 for _ in run))
         free = [{"goalie": g, "spot": p_, "score": n} for (g, p_), n in sorted(streaks.items(), key=lambda kv: -kv[1])]
-        return {"id": p["id"], "name": p["name"], "shots": len(shots), "goals": sum(s["result"] == "goal" for s in shots),
+        played = self.db.execute("SELECT COUNT(*) AS n, COALESCE(SUM(score > 0), 0) AS won FROM rounds WHERE player_id = ? AND source = ? AND mode = 'match'",
+                                 (p["id"], source)).fetchone()
+        return {"matches": played["n"], "won": played["won"], "id": p["id"], "name": p["name"], "shots": len(shots), "goals": sum(s["result"] == "goal" for s in shots),
                 "hardest": max((s["mph"] for s in shots if s["mph"] is not None), default=None),
                 "best": {"free": free, **{m: [{k: r[k] for k in ("goalie", "spot", "score")} for r in rounds if r["mode"] == m] for m in SCORED}}}
 
     def history(self, player_id, source, limit=5000):
         """Their latest shots, oldest first, for the shooting report."""
         self.player(player_id, source)
-        rows = self.db.execute("SELECT time, mode, goalie, spot, x, y, mph, result, part FROM shots WHERE player_id = ? AND source = ? "
+        rows = self.db.execute("SELECT time, mode, goalie, spot, x, y, mph, result, part, release FROM shots WHERE player_id = ? AND source = ? "
                                "ORDER BY id DESC LIMIT ?", (player_id, source, limit)).fetchall()
         return [dict(r) for r in reversed(rows)]
 
+    def rounds(self, player_id, source, mode, limit=1000):
+        """Their finished rounds of one kind, oldest first."""
+        self.player(player_id, source)
+        rows = self.db.execute("SELECT time, goalie, spot, score, goals, shots FROM rounds WHERE player_id = ? AND source = ? AND mode = ? "
+                               "ORDER BY id DESC LIMIT ?", (player_id, source, mode, limit)).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
     def export_csv(self):
-        cols = ["time", "player", "source", "mode", "goalie", "spot", "distance_ft", "x_m", "y_m", "mph", "result", "part"]
+        cols = ["time", "player", "source", "mode", "goalie", "spot", "distance_ft", "x_m", "y_m", "mph", "result", "part", "release_s"]
         out = io.StringIO()
         w = csv.writer(out)
         w.writerow(cols)
-        for r in self.db.execute("SELECT s.time, p.name, source, mode, goalie, spot, distance, x, y, mph, result, part "
+        for r in self.db.execute("SELECT s.time, p.name, source, mode, goalie, spot, distance, x, y, mph, result, part, release "
                                  "FROM shots s JOIN players p ON p.id = s.player_id ORDER BY s.id"):
             row = list(r)
             if row[1][0] in "=+-@":  # keep spreadsheets from running a name as a formula

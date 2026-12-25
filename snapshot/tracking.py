@@ -227,6 +227,7 @@ class SideTracker:
         return release if rms < 0.05 and release.speed > self.vmin else None
 
 
+MIN_TRAVEL = 0.04  # m across the tarp image in the last few frames before an impact
 SLOW = 3.5  # m/s; a puck moving slower than this across the tarp has already hit it
 
 
@@ -306,6 +307,8 @@ class TarpTracker:
             k -= 1
         if k < 2 or len(t) - k < 3:
             return None
+        if np.hypot(*(p[k - 1] - p[max(0, k - 6)])) < MIN_TRAVEL:
+            return None  # a puck lying at the foot of the tarp, jittering in the picture
         i = max(0, k - 3)
         a1, b1, _ = line_fit(t[i:k], p[i:k])
         a2, b2, r2 = line_fit(t[k:], p[k:])

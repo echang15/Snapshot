@@ -53,7 +53,7 @@ export class Players {
   showBests() {
     const p = this.current;
     $('besthard').textContent = p?.hardest ? Math.round(p.hardest) + ' mph' : '--';
-    for (const [id, mode] of [['beststreak', 'free'], ['bestround', 'timed'], ['bestshootout', 'shootout'], ['bestrush', 'rush'], ['besttarget', 'target']]) $(id).textContent = (p && this.best(p, mode)) ?? '--';
+    for (const [id, mode] of [['beststreak', 'free'], ['bestround', 'timed'], ['bestshootout', 'shootout'], ['bestrush', 'rush'], ['besttarget', 'target'], ['bestquick', 'quick']]) $(id).textContent = (p && this.best(p, mode)) ?? '--';
   }
 
   /** Saves a shot or round for `player`. Resolves to {before, after}, or null for a guest. */
@@ -73,6 +73,9 @@ export class Players {
 
   /** Every shot saved for the current player, oldest first. */
   history() { return api('GET', `/${this.current.id}/shots?source=${this.source}`); }
+
+  /** The current player's finished rounds of one kind, oldest first. */
+  rounds(mode) { return api('GET', `/${this.current.id}/rounds?source=${this.source}&mode=${mode}`); }
 
   async add(name) {
     try {
@@ -99,7 +102,7 @@ export class Players {
     $('kind').textContent = 'Scores are at each player\'s own difficulty. ' + { camera: '', mouse: 'Mouse play is scored separately from real shots.', synthetic: 'Demo shots are scored separately from real shots.', replay: 'Replayed clips are scored separately from live shots.' }[this.source];
     $('empty').hidden = this.list.length > 0; $('table').hidden = !this.list.length;
     const top = (f) => Math.max(0, ...this.list.map((p) => f(p) || 0));
-    const cols = [(p) => p.hardest && Math.round(p.hardest), (p) => this.best(p, 'free'), (p) => this.best(p, 'timed'), (p) => this.best(p, 'target'), (p) => this.best(p, 'shootout'), (p) => this.best(p, 'rush')];
+    const cols = [(p) => p.hardest && Math.round(p.hardest), (p) => this.best(p, 'free'), (p) => this.best(p, 'timed'), (p) => this.best(p, 'target'), (p) => this.best(p, 'quick'), (p) => this.best(p, 'shootout'), (p) => this.best(p, 'rush')];
     const leads = cols.map(top);
     body.replaceChildren(...[...this.list].sort((a, b) => (this.best(b, 'timed') || 0) - (this.best(a, 'timed') || 0)).map((p) => {
       const tr = el('tr'), pick = el('button', p.name, 'pick'); if (p.id === this.current?.id) tr.className = 'on';
@@ -107,7 +110,7 @@ export class Players {
       const who = el('td'); who.append(pick); tr.append(who);
       const how = el('td'), set = el('button', levelFor(this.goalieOf(p)).label); set.title = 'Change difficulty'; set.addEventListener('click', () => { this.select(p); this.close(); this.onDifficulty(); }); how.append(set); tr.append(how);
       cols.forEach((f, i) => { const v = f(p), td = el('td', v ? `${v}${i ? '' : ' mph'}` : '--', v && v === leads[i] ? 'lead' : ''); tr.append(td); });
-      const any = p.best.timed[0], all = el('td', any ? any.score : '--'); if (any) all.append(el('small', setupName(any))); tr.append(all);
+      const any = p.best.timed[0], all = el('td', any ? any.score : '--'); if (any) all.append(el('small', setupName(any))); tr.append(all, el('td', p.matches ? `${p.won} of ${p.matches}` : '--'));
       const act = el('td'), rm = el('button', this.arming === p.id ? 'Delete player and history?' : 'Remove', 'remove'); rm.addEventListener('click', () => this.remove(p)); act.append(rm); tr.append(act);
       return tr;
     }));

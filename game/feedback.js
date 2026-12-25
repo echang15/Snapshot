@@ -10,6 +10,12 @@ export const ZONES = {
 export const TARGET = { r: 0.27, shots: 10 };
 const ENOUGH = 5; // shots before a zone is judged
 
+/** Quick release: up to 100 for getting it away fast (0.4 s or less; nothing after 2 s) and on net, plus 50 for a goal. */
+export function releasePoints(seconds, result) {
+  if (result !== 'goal' && result !== 'save') return 0;
+  return (seconds === null ? 0 : Math.round(100 * Math.max(0, Math.min(1, (2 - seconds) / 1.6)))) + (result === 'goal' ? 50 : 0);
+}
+
 export function zoneOf(x, y) {
   if (Math.abs(x) < 0.3 && y < NET.h / 2) return 'five';
   return (y >= NET.h / 2 ? 'high' : 'low') + (x < 0 ? 'Blocker' : 'Glove');
@@ -28,6 +34,7 @@ export function summarize(shots) {
   }
   const mph = shots.map((s) => s.mph).filter(Boolean);
   all.average = mph.length ? mph.reduce((a, b) => a + b) / mph.length : null; all.hardest = mph.length ? Math.max(...mph) : null;
+  const quick = shots.map((s) => s.release).filter(Number.isFinite); all.release = quick.length ? quick.reduce((a, b) => a + b) / quick.length : null;
   const judged = Object.keys(zones).filter((k) => zones[k].shots >= ENOUGH).sort((a, b) => zones[b].goals / zones[b].shots - zones[a].goals / zones[a].shots);
   const best = judged[0] ?? null, worst = judged.length > 1 ? judged.at(-1) : null;
   return { zones, all, best, worst: worst && zones[worst].goals / zones[worst].shots < zones[best].goals / zones[best].shots ? worst : null };

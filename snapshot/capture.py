@@ -31,16 +31,25 @@ def to_gray(frame):
     return frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
 
-def list_cameras(limit=8):
+def find_cameras(limit=8):
+    """[(index, a picture from it)] for every camera that works."""
     api = {"win32": cv2.CAP_DSHOW, "linux": cv2.CAP_V4L2}.get(sys.platform, cv2.CAP_ANY)
-    found = 0
+    found = []
     for i in range(limit):
-        cap = cv2.VideoCapture(i, api)
-        ok, frame = cap.read() if cap.isOpened() else (False, None)
-        if ok:
-            found += 1
-            print(f"camera {i}: {frame.shape[1]}x{frame.shape[0]}")
+        cap, picture = cv2.VideoCapture(i, api), None
+        for _ in range(8 if cap.isOpened() else 0):  # the first few are often black
+            ok, frame = cap.read()
+            picture = frame if ok else picture
         cap.release()
+        if picture is not None:
+            found.append((i, picture))
+    return found
+
+
+def list_cameras():
+    found = find_cameras()
+    for i, frame in found:
+        print(f"camera {i}: {frame.shape[1]}x{frame.shape[0]}")
     if not found:
         print("No cameras found.")
 

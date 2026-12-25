@@ -166,3 +166,11 @@ def test_gentle_shots_are_measured_properly(kind, mph):
     got = [m for name, img, t, _ in frames(sim, shot, 0.2, end=shot.impact + 0.5, names=("tarp",)) if (m := pipe.fuse(pipe.process(name, img, t), t))]
     assert len(got) == 1 and np.hypot(got[0]["x"] + 0.5, got[0]["y"] - y) < 0.04
     assert abs(got[0]["speed"] / shot.launch_speed - 1) < 0.04
+
+
+@pytest.mark.parametrize("x,y,mph", [(0.5, 0.8, 50), (-0.6, 0.2, 60), (0, 1.0, 40), (0.7, 0.1, 70), (0.2, 0.03, 30)])
+def test_a_puck_lying_by_the_tarp_is_not_another_shot(x, y, mph):
+    scene = SyntheticVenue(VENUE, 3)
+    shot, pipe = scene.shot(x, y, mph, 0.3), ShotPipeline(CFG, VENUE, scene.calibration(("tarp",)))
+    found = [m for name, img, t, _ in frames(scene, shot, 0.3, end=3.0, names=("tarp",)) if (m := pipe.fuse(pipe.process(name, img, t), t))]
+    assert len(found) == 1 and np.hypot(found[0]["x"] - x, found[0]["y"] - y) < 0.05, found

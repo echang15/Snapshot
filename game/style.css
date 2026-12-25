@@ -44,8 +44,8 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #notice.bad { background: #b3261e; color: #fff; font-size: calc(1.8 * var(--u)); }
 #players { position: absolute; inset: 5% 7%; z-index: 2; padding: 2%; overflow: auto; background: rgb(3 24 14); border-radius: calc(.4 * var(--u)); font-size: calc(1.7 * var(--u)); }
 #notice[hidden], #players[hidden], #difficulty[hidden], #empty[hidden], #table[hidden] { display: none; }
-:is(#players, #difficulty, #picture, #report) header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8em; }
-:is(#players, #difficulty, #picture, #report) h1 { font-size: 1.9em; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go) header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8em; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go) h1 { font-size: 1.9em; }
 #players table { width: 100%; border-collapse: collapse; }
 #players th { color: #bfe0cd; font-weight: 500; font-size: .82em; text-align: right; padding: .2em .6em; vertical-align: bottom; }
 #players td { text-align: right; padding: .4em .6em; border-top: 1px solid rgb(255 255 255 / .12); font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -53,8 +53,8 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #players th#here, #players th#here2 { text-align: center; color: #feb81c; }
 #players td small { display: block; font-size: .7em; font-weight: 500; color: #bfe0cd; }
 #players tr.on { background: rgb(254 184 28 / .16); } #players .lead { color: #5fe08a; }
-:is(#players, #difficulty, #picture, #report) button, #players input { font: inherit; color: inherit; background: #0c5230; border: 0; border-radius: .25em; padding: .3em .7em; }
-:is(#players, #difficulty, #picture, #report) button { cursor: pointer; } :is(#players, #difficulty, #picture, #report) button:hover { background: #1a6b42; } :is(#players, #difficulty, #picture, #report) :focus-visible { outline: 2px solid #feb81c; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go) button, #players input { font: inherit; color: inherit; background: #0c5230; border: 0; border-radius: .25em; padding: .3em .7em; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go) button { cursor: pointer; } :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go) button:hover { background: #1a6b42; } :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go) :focus-visible { outline: 2px solid #feb81c; }
 #players .pick { font-weight: 700; } #players .remove { background: none; color: #bfe0cd; font-size: .8em; font-weight: 500; }
 #add { margin-top: 1em; } #error { color: #ff9c94; } #kind { color: #bfe0cd; margin-top: .8em; font-size: .85em; }
 #where { color: #bfe0cd; margin: -.2em 0 .5em; }
@@ -104,3 +104,17 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #days { width: 100%; border-collapse: collapse; font-size: .88em; } #days th { color: #bfe0cd; font-weight: 500; text-align: right; padding: .2em .4em; } #days td { text-align: right; padding: .2em .4em; border-top: 1px solid rgb(255 255 255 / .12); font-variant-numeric: tabular-nums; }
 #days :is(th, td):first-child { text-align: left; } #days :is(th:nth-child(4), .bar) { text-align: left; width: 34%; padding-left: 1.2em; } #days .bar i { display: inline-block; height: .7em; background: #2fa866; border-radius: 0 3px 3px 0; margin-right: .4em; }
 #aim[hidden], #wipe[hidden], #picture[hidden], #report[hidden], #days[hidden] { display: none; }
+/* Match, practice plan and the clicker's menu. */
+:is(#matchup, #planner, #go) { position: absolute; left: 22%; right: 22%; top: 9%; z-index: 2; padding: 2%; background: rgb(3 24 14 / .96); border-radius: calc(.4 * var(--u)); font-size: calc(1.8 * var(--u)); max-height: 86%; overflow: auto; }
+:is(#matchup, #planner, #go) :is(p, h2) { margin: .7em 0; line-height: 1.3; } :is(#matchup, #planner) .row { flex-wrap: wrap; } :is(#matchup, #planner, #go) p { color: #d3e9dc; }
+:is(#matchup, #planner, #go) button.gold, :is(#games, #lineup) button[aria-pressed=true] { background: #feb81c; color: #1c1206; font-weight: 700; } #startmatch:disabled { opacity: .45; cursor: default; }
+#plansteps { padding-left: 1.3em; } #plansteps li { padding: .3em 0; } #plansteps b { font-size: 1.2em; } #planbeat { font-size: 1.2em; font-weight: 700; }
+#planpast { display: flex; gap: 1.6em; color: #bfe0cd; } #planpast b { display: block; color: #f3f6f8; font-size: 1.3em; line-height: 1.1; }
+#gobuttons { display: grid; grid-template-columns: 1fr 1fr; gap: .45em; margin-top: .6em; } #gobuttons button { text-align: left; font-size: 1.15em; padding: .4em .8em; } :is(#matchup, #planner, #go) button:focus-visible { outline: calc(.35 * var(--u)) solid #fff; outline-offset: calc(-.1 * var(--u)); }
+:is(#matchup, #planner, #go, #light, #pattern, #versus, dl *)[hidden] { display: none; }
+#versus div { display: grid; grid-template-columns: 1fr auto; gap: 0 .5em; padding: .3em .35em; border-bottom: 1px solid rgb(255 255 255 / .12); } #versus b { overflow-wrap: anywhere; line-height: 1.1; } #versus .on { background: rgb(254 184 28 / .22); } #versus .out { opacity: .45; }
+#versus small { grid-column: 1 / -1; letter-spacing: .12em; color: #bfe0cd; } #right.vs > :not(#versus) { display: none; }
+/* Quick release: the edge of the picture is the light. */
+#light { position: absolute; inset: 0; pointer-events: none; border: calc(1.1 * var(--u)) solid #b3261e; } #light.go { border-color: #3dff84; border-width: calc(2.4 * var(--u)); box-shadow: inset 0 0 calc(12 * var(--u)) rgb(61 255 132 / .75); }
+#aim.wait { background: #b3261e; color: #fff; } #aim.go { background: #3dff84; color: #04240f; font-size: calc(6 * var(--u)); }
+#pattern { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 9; }

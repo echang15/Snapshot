@@ -26,7 +26,7 @@ export class Report {
     const shots = guest || this.range === 'session' ? this.session() : this.range === 'month' ? this.saved.filter((s) => Date.parse(s.time) > since) : this.saved;
     for (const b of $('ranges').children) { b.setAttribute('aria-pressed', b.dataset.id === (guest ? 'session' : this.range)); b.disabled = guest && b.dataset.id !== 'session'; }
     const s = summarize(shots), { all } = s;
-    $('totals').replaceChildren(...[['Shots', all.shots], ['Goals', all.goals], ['On net', percent(all.onNet, all.shots)], ['Average', all.average ? `${Math.round(all.average)} mph` : '--'], ['Hardest', all.hardest ? `${Math.round(all.hardest)} mph` : '--']].map(([k, v]) => { const d = el('div'); d.append(el('b', v), el('small', k)); return d; }));
+    $('totals').replaceChildren(...[['Shots', all.shots], ['Goals', all.goals], ['On net', percent(all.onNet, all.shots)], ['Average', all.average ? `${Math.round(all.average)} mph` : '--'], ['Hardest', all.hardest ? `${Math.round(all.hardest)} mph` : '--'], ...(all.release ? [['Average release', `${all.release.toFixed(2)} s`]] : [])].map(([k, v]) => { const d = el('div'); d.append(el('b', v), el('small', k)); return d; }));
     const net = $('netmap'); net.replaceChildren();
     for (const [k, [x, y, w, h]] of Object.entries(BOX)) {
       const z = s.zones[k], rate = z.shots ? z.goals / z.shots : 0, g = svg('g', {});

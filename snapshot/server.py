@@ -1,5 +1,6 @@
-"""Serves the game and pushes detected shots to it over a WebSocket."""
+"""Serves the game and the setup screen, and pushes detected shots to them over a WebSocket."""
 import asyncio
+import base64
 import json
 import threading
 import time
@@ -9,6 +10,7 @@ import cv2
 from aiohttp import WSCloseCode, web
 
 from . import calibrate, capture, config
+from .bench import Bench, change_settings, settings
 from .config import MPH, ROOT
 from .players import Invalid, Store
 from .tracking import ShotPipeline
@@ -16,7 +18,8 @@ from .tracking import ShotPipeline
 
 class Hub:
     def __init__(self, source):
-        self.source, self.clients, self.loop = source, set(), None
+        self.source, self.clients, self.loop = source, {}, None  # clients: {connection: which page it is}
+        self.showing = None  # "pattern" while the game screen shows the calibration pattern
 
     def send(self, message):
         """Callable from any thread."""
@@ -28,16 +31,28 @@ class Hub:
             try:
                 await ws.send_str(text)
             except ConnectionError:
-                self.clients.discard(ws)
+                self.clients.pop(ws, None)
+
+    def set_source(self, source):
+        self.source = source
+        self.send(self.hello())
+
+    def show(self, what):
+        if what != self.showing:
+            self.showing = what
+            self.send({"type": "show", "what": what})
+
+    def hello(self):
+        return {"type": "hello", "source": self.source, "show": self.showing}
 
     async def connect(self, request):
         ws = web.WebSocketResponse(heartbeat=10)
         await ws.prepare(request)
-        self.clients.add(ws)
-        await ws.send_json({"type": "hello", "source": self.source})
+        self.clients[ws] = request.query.get("page", "game")
+        await ws.send_json(self.hello())
         async for _ in ws:  # the game never sends anything; this just waits for it to close
             pass
-        self.clients.discard(ws)
+        self.clients.pop(ws, None)
         return ws
 
 
@@ -57,26 +72,49 @@ def needed_calibration(cfg):
     cal, wanted = config.load_calibration(), config.cameras(cfg)
     missing = [k for k in wanted if k not in cal]
     if missing:
-        raise SystemExit(f"Not calibrated yet: {', '.join(missing)}. Run `python -m snapshot calibrate {missing[0]}` first.")
+        raise SystemExit(f"Not calibrated yet: {', '.join(missing)}. Run `python -m snapshot setup` first.")
     if len(wanted) == 1 and not cal["tarp"]["lens"]:
-        print("*** No lens calibration, so shots will have no speed. Run `python -m snapshot lens tarp`, then calibrate tarp again.")
+        print("*** No lens calibration, so shots will have no speed. Measure the lens in setup, then calibrate the tarp camera again.")
     return {k: cal[k] for k in wanted}
 
 
-def run_cameras(cfg, hub):
-    pipe = ShotPipeline(cfg, config.venue_m(cfg), needed_calibration(cfg))
-    lock = threading.Lock()
+class Tracking:
+    """The cameras looking for shots. Can be turned on and off while the game runs."""
 
-    def on_frame(name, gray, t):
-        found = pipe.process(name, gray, t)
-        with lock:
-            message = pipe.fuse(found, t)
-        if message:
-            print(describe(message))
-            hub.send(message)
+    def __init__(self, cfg, hub):
+        self.cfg, self.hub, self.threads = cfg, hub, []
 
-    for th in [capture.CameraThread(k, spec, on_frame) for k, spec in config.cameras(cfg).items()]:
-        th.start()
+    def start(self):
+        self.stop()
+        pipe = ShotPipeline(self.cfg, config.venue_m(self.cfg), needed_calibration(self.cfg))
+        lock = threading.Lock()
+
+        def on_frame(name, gray, t):
+            found = pipe.process(name, gray, t)
+            with lock:
+                message = pipe.fuse(found, t)
+            if message:
+                print(describe(message))
+                self.hub.send(message)
+
+        threads = []
+        try:
+            for k, spec in config.cameras(self.cfg).items():
+                threads.append(capture.CameraThread(k, spec, on_frame))
+        except SystemExit:
+            for th in threads:
+                th.cap.release()
+            raise
+        self.threads = threads
+        for th in threads:
+            th.start()
+
+    def stop(self):
+        for th in self.threads:
+            th.stop.set()
+        for th in self.threads:
+            th.join(3)
+        self.threads = []
 
 
 def run_replay(cfg, hub, name):
@@ -124,6 +162,9 @@ def run_synthetic(cfg, hub):
 @web.middleware
 async def errors_as_json(request, handler):
     try:
+        # Other web pages must not reach the cameras or records by pointing their own name at this computer.
+        if request.host.rsplit(":", 1)[0] not in ("localhost", "127.0.0.1"):
+            raise web.HTTPForbidden
         # A JSON content type is what stops other web pages from writing here.
         if request.method in ("POST", "PATCH") and request.content_type != "application/json":
             raise web.HTTPUnsupportedMediaType
@@ -132,13 +173,124 @@ async def errors_as_json(request, handler):
         return web.json_response({"error": str(e)}, status=400)
 
 
-def player_routes(store):
-    async def body(request):
-        d = await request.json()
-        if not isinstance(d, dict):
-            raise Invalid("Expected an object")
-        return d
+async def body(request):
+    d = await request.json()
+    if not isinstance(d, dict):
+        raise Invalid("Expected an object")
+    return d
 
+
+def setup_routes(cfg, hub, tracking):
+    lock = asyncio.Lock()  # one camera change at a time
+    resume = False  # whether play was on when the setup screen borrowed the cameras
+
+    async def slow(f, *args):
+        """Runs f outside the event loop. The camera code reports problems by raising SystemExit."""
+        def run():
+            try:
+                return f(*args)
+            except SystemExit as e:
+                raise Invalid(str(e)) from None
+        async with lock:
+            return await asyncio.to_thread(run)
+
+    def bench_ended():
+        nonlocal resume
+        hub.show(None)
+        if bench.state != "off" or not resume:  # finished, or nothing to go back to
+            return
+        resume = False
+        try:  # the setup page was closed, so go back to play
+            tracking.start()
+            hub.set_source("cameras")
+        except SystemExit as e:
+            print(e)
+
+    bench = Bench(cfg, bench_ended)
+
+    def borrow():
+        nonlocal resume
+        if tracking.threads:
+            resume = True
+            tracking.stop()
+            hub.set_source("mouse")
+        bench.stop()
+
+    def state():
+        return {**settings(cfg), "source": hub.source, "bench": bench.status(),
+                "games": sum(page == "game" for page in hub.clients.values()), "showing": hub.showing}
+
+    async def read(_):
+        return web.json_response(state())
+
+    async def change(request):
+        changed = change_settings(cfg, await body(request))
+        if any(c.startswith(("venue", "display_lag")) for c in changed):
+            hub.send({"type": "venue"})
+        if changed and tracking.threads:
+            await slow(tracking.start)
+        return web.json_response(state())
+
+    async def find(_):
+        def look():
+            borrow()
+            out = []
+            for i, frame in capture.find_cameras():
+                small = cv2.resize(frame, (320, round(frame.shape[0] * 320 / frame.shape[1])), interpolation=cv2.INTER_AREA)
+                picture = base64.b64encode(cv2.imencode(".jpg", small)[1]).decode()
+                out.append({"index": i, "size": [frame.shape[1], frame.shape[0]], "picture": "data:image/jpeg;base64," + picture})
+            return out
+        return web.json_response(await slow(look))
+
+    async def camera(request):
+        """{"camera", "task", "show"}: puts a camera on the bench. {"task": null} lets it go."""
+        d = await body(request)
+
+        def go():
+            borrow()
+            hub.show("pattern" if d.get("task") == "auto" and d.get("show") else None)
+            if d.get("task") is not None:
+                bench.start(d.get("camera"), d["task"])
+        await slow(go)
+        return web.json_response(state())
+
+    async def frame(_):
+        jpeg = await asyncio.to_thread(bench.jpeg)
+        if jpeg is None:
+            raise web.HTTPNotFound
+        return web.Response(body=jpeg, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    async def points(request):
+        d = await body(request)
+        await slow(bench.points, d.get("camera"), d.get("points"))
+        return web.json_response(state())
+
+    async def source(request):
+        """Turns the cameras on for play, or off."""
+        nonlocal resume
+        want = (await body(request)).get("source")
+        if want not in ("cameras", "mouse"):
+            raise Invalid("Bad source")
+
+        def go():
+            borrow()
+            if want == "cameras":
+                tracking.start()
+        await slow(go)
+        resume = False
+        hub.show(None)
+        hub.set_source(want)
+        return web.json_response(state())
+
+    async def stop(_):
+        await asyncio.to_thread(bench.stop)
+        await asyncio.to_thread(tracking.stop)
+
+    return [web.get("/api/setup", read), web.patch("/api/setup", change), web.post("/api/setup/find", find), web.post("/api/setup/camera", camera),
+            web.get("/api/setup/frame.jpg", frame), web.post("/api/setup/points", points), web.post("/api/setup/source", source)], stop
+
+
+def player_routes(store):
     def pid(request):
         return int(request.match_info["id"])
 
@@ -167,6 +319,9 @@ def player_routes(store):
     async def history(request):
         return web.json_response(store.history(pid(request), source(request)))
 
+    async def rounds(request):
+        return web.json_response(store.rounds(pid(request), source(request), request.query.get("mode", "")))
+
     async def finished_round(request):
         d = await body(request)
         store.add_round(pid(request), d)
@@ -178,11 +333,10 @@ def player_routes(store):
 
     one = r"/api/players/{id:\d+}"
     return [web.get("/api/players", listing), web.post("/api/players", add), web.patch(one, rename), web.delete(one, remove),
-            web.post(one + "/shots", shot), web.get(one + "/shots", history), web.post(one + "/rounds", finished_round), web.get("/api/shots.csv", export)]
+            web.post(one + "/shots", shot), web.get(one + "/shots", history), web.post(one + "/rounds", finished_round), web.get(one + "/rounds", rounds), web.get("/api/shots.csv", export)]
 
 
-def serve(cfg, source, clip=None, open_browser=True, store=None):
-    hub = Hub(source)
+def make_app(cfg, hub, tracking, store):
     app = web.Application(middlewares=[errors_as_json])
 
     async def start(_):
@@ -209,18 +363,31 @@ def serve(cfg, source, clip=None, open_browser=True, store=None):
 
     app.on_startup.append(start)
     app.on_shutdown.append(stop)
-    app.add_routes(player_routes(store or Store()))
+    routes, let_go = setup_routes(cfg, hub, tracking)
+    app.on_cleanup.append(let_go)
+    app.add_routes(player_routes(store) + routes)
     app.add_routes([web.get("/", index), web.get("/ws", hub.connect), web.get("/api/venue", venue),
                     web.get("/api/pattern.png", png(calibrate.pattern_image)),
                     web.get("/api/board.png", png(calibrate.board_image)), web.static("/", ROOT / "game")])
+    return app
+
+
+def serve(cfg, source, clip=None, open_browser=True, store=None, page="/"):
+    hub = Hub(source)
+    tracking = Tracking(cfg, hub)
+    app = make_app(cfg, hub, tracking, store or Store())
     if source == "cameras":
-        run_cameras(cfg, hub)
+        try:
+            tracking.start()
+        except SystemExit as e:
+            print(f"*** {e}\n*** Opening setup instead. Turn the cameras on from its last step.")
+            hub.source, page = "mouse", "/setup.html"
     elif source == "synthetic":
         run_synthetic(cfg, hub)
     elif source == "replay":
         run_replay(cfg, hub, clip)
     url = f"http://localhost:{cfg['port']}"
-    print(f"Snapshot is running at {url}  (Ctrl+C to quit)")
+    print(f"Snapshot is running at {url}  (Ctrl+C to quit). Setup: {url}/setup.html")
     if open_browser:
-        threading.Timer(1, webbrowser.open, [url]).start()
+        threading.Timer(1, webbrowser.open, [url + page]).start()
     web.run_app(app, host="127.0.0.1", port=cfg["port"], print=None)
