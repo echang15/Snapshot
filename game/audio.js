@@ -30,5 +30,7 @@ export function play(name) {
   else if (name === 'post') { for (const [f, p] of [[1180, 0.4], [1930, 0.25], [3120, 0.15]]) tone(f, 'sine', p, 0.9); }
   else if (name === 'miss') { hiss(240, 0.7, 0.2); tone(70, 'sine', 0.6, 0.25); }
   else if (name === 'goal') { for (const f of [233, 294, 349]) tone(f, 'sawtooth', 0.09, 1.3); hiss(900, 0.16, 1.8); }
+  else if (name === 'whistle') { for (const f of [2750, 2890]) tone(f, 'square', 0.05, 0.45); hiss(2800, 0.15, 0.4); }
+  else if (name === 'stride') hiss(2600, 0.10, 0.13);
   else if (name === 'beep') tone(880, 'sine', 0.2, 0.12);
 }

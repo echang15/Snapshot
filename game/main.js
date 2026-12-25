@@ -1,15 +1,17 @@
 import * as THREE from 'three';
-import { FT, MPH, G, NET, PUCK, LEVELS, layout, makeShot, setStance, planSave, poseAt, resolveShot, settleTime, points } from './sim.js';
-import { buildRink } from './rink.js';
-import { Goalie } from './goalie.js';
+import { FT, MPH, G, NET, PUCK, LEVELS, SPOTS, RUSHES, spotPlace, makeRush, toRoom, toRink, makeShot, setStance, planSave, poseAt, resolveShot, settleTime, points } from './sim.js';
+import { buildRink, bounce } from './rink.js';
+import { Goalie, loadSkater } from './goalie.js';
 import { play, unlock } from './audio.js';
 import { Players } from './players.js';
 
 const $ = (id) => document.getElementById(id);
 const venue = await fetch('/api/venue').then((r) => r.json());
-const LEVEL_KEYS = Object.keys(LEVELS), DISTANCES = [18, 25, 35], ROUND = 60;
+const LEVEL_KEYS = Object.keys(LEVELS), SPOT_KEYS = Object.keys(SPOTS), ROUND = 60;
+const ATTEMPTS = 5, GET_SET = 6; // shootout and rush: tries per round, seconds to line up the next puck
 const store = (k, v) => { try { return v === undefined ? JSON.parse(localStorage.getItem('snapshot.' + k)) : localStorage.setItem('snapshot.' + k, JSON.stringify(v)); } catch { return null; } };
-const settings = { level: 'college', distance: 18, ...store('settings') };
+const settings = { level: 'college', spot: 'front', ...store('settings') };
+if (!SPOTS[settings.spot]) settings.spot = 'front';
 
 // ---- Rendering. The tarp is treated as a window into the rink, seen from the
 // low behind the puck, so whatever is at the tarp plane (the goalie, by default) is life-size.
@@ -20,6 +22,7 @@ const eye = new THREE.Vector3(venue.puckX, venue.viewHeight, venue.puckToTarp);
 camera.position.copy(eye);
 const rink = buildRink(scene, renderer);
 const goalie = await Goalie.load(renderer.capabilities.getMaxAnisotropy()); scene.add(goalie.group);
+const skater = await loadSkater(); scene.add(skater);
 const puck = new THREE.Mesh(new THREE.CylinderGeometry(PUCK.r, PUCK.r, PUCK.halfH * 2, 28), new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.6 }));
 puck.castShadow = true; puck.visible = false; scene.add(puck);
 
@@ -34,44 +37,56 @@ function resize() {
 addEventListener('resize', resize); resize();
 
 // ---- Game state
-let place, stance, live = null, mode = 'free', round = null, lamp = 0, bannerTimer;
+let spotLayout, stance, live = null, trip = null, // trip: the current skate toward the net
+  mode = 'free', round = null, lamp = 0, bannerTimer;
 const padSpot = new THREE.Vector3(venue.puckX, 0, venue.puckToTarp); // where the real puck waits
 let easeFrom = null, easeT = 0, shownPose = null;
 let input = 'mouse', noticeTimer; // input: where shots come from, as the server reports it
 let shots = []; // this session's shots, all players; the full history is on the server
 const level = () => LEVELS[settings.level];
 
+/** The rink as it is drawn right now. */
+const layoutNow = () => (trip ? trip.run.at(trip.t) : spotLayout);
+
 function reposition() {
-  place = layout(venue, settings.distance * FT);
-  rink.group.position.z = place.goalZ;
-  $('level').textContent = level().label; $('distance').textContent = settings.distance + ' ft';
-  store('settings', settings); players.showBests(); live = null; puck.visible = false; stance = setStance(level(), place);
+  spotLayout = spotPlace(venue, SPOTS[settings.spot]);
+  $('level').textContent = level().label; $('spot').textContent = SPOTS[settings.spot].label;
+  store('settings', settings); players.showBests(); live = null; puck.visible = false; stance = setStance(level());
 }
 
-/** A shot from the cameras or the mouse. x, y: metres on the tarp. */
-function takeShot({ x, y, speed, flightSpeed, simulated }) {
+/** A shot from the cameras or the mouse. x, y: metres on the tarp. age: seconds since it hit. */
+function takeShot({ x, y, speed, flightSpeed, age = 0, simulated }) {
   if (players.isOpen) return; // someone is choosing who shoots next
   if (round && round.state !== 'running') return;
-  if (live) { if (!live.done) finish(live); live = null; stance = setStance(level(), place); }
   $('stage').classList.remove('menu');
-  const shot = makeShot(place, x, y, flightSpeed || speed), plan = planSave(level(), stance, place, shot);
-  const outcome = resolveShot(shot, plan, stance, place);
+  let placeAt = () => spotLayout, elapsed = 0;
+  if (trip) {
+    if (live) return; // one shot per trip
+    // You shot at the picture as it was when the puck left your stick: go back by the flight, the
+    // time since impact, and the projector's own delay.
+    if (!simulated) elapsed = makeShot(spotLayout, x, y, flightSpeed || speed).tarpTime + age + venue.displayLag;
+    const from = trip.t - elapsed, run = trip.run;
+    if (from < 0 || from > run.end) return;
+    placeAt = (t) => run.at(from + t); trip.from = from;
+  } else if (live) { if (!live.done) finish(live); live = null; stance = setStance(level()); }
+  const shot = makeShot(placeAt(0), x, y, flightSpeed || speed), plan = planSave(level(), stance, placeAt, shot);
+  const outcome = resolveShot(shot, plan, stance, placeAt);
   // A real puck has already reached the tarp, so pick the action up from there. If the goalie's
   // move began before that, start at the beginning of the move so it can be seen.
-  const t = simulated ? 0 : Math.min(shot.tarpTime, Math.max(level().react, 0), outcome.t);
-  live = { shot, plan, outcome, speed, simulated, player: players.current, t, done: false, pos: null, vel: null };
+  const t = simulated ? 0 : trip ? elapsed : Math.min(shot.tarpTime, plan.react, outcome.t);
+  live = { shot, plan, outcome, placeAt, speed, simulated, player: players.current, t, done: false, pos: null, vel: null };
 }
 
 function finish(s) {
   s.done = true;
-  const { result, part, net } = s.outcome, inPlay = !round || round.state === 'running';
-  play(result === 'save' && part === 'glove' ? 'glove' : result);
+  const { result, part, net } = s.outcome;
+  play(part === 'traffic' ? 'save' : result === 'save' && part === 'glove' ? 'glove' : result);
   if (result === 'goal') lamp = 1;
-  const labels = { goal: 'Goal!', save: { glove: 'Glove save', blocker: 'Blocker save', pads: 'Pad save', stick: 'Stick save', skate: 'Skate save', mask: 'Off the mask' }[part] || 'Body save', post: 'Off the post', miss: 'Missed the net' };
+  const labels = { goal: 'Goal!', save: { glove: 'Glove save', blocker: 'Blocker save', pads: 'Pad save', stick: 'Stick save', skate: 'Skate save', mask: 'Off the mask' }[part] || 'Body save', post: 'Off the post', miss: part === 'traffic' ? 'Blocked in front' : 'Missed the net' };
   showResult(labels[result], result === 'goal' ? 'goal' : result === 'save' ? 'save' : 'none', s.speed);
-  if (inPlay) {
+  {
     const source = s.simulated ? 'mouse' : input;
-    const row = { source, mode, goalie: settings.level, distance: settings.distance, x: +net.x.toFixed(3), y: +net.y.toFixed(3), mph: s.speed ? +(s.speed / MPH).toFixed(1) : null, result, part: part || '' };
+    const row = { source, mode, goalie: settings.level, spot: trip ? 'rush' : settings.spot, distance: Math.round(s.placeAt(0).dist / FT), x: +net.x.toFixed(3), y: +net.y.toFixed(3), mph: s.speed ? +(s.speed / MPH).toFixed(1) : null, result, part: part || '' };
     shots.push({ ...row, player: s.player?.id });
     players.save(s.player, 'shots', row).then((saved) => {
       if (!saved) return;
@@ -86,57 +101,93 @@ function finish(s) {
     }
   }
   drawStats();
-  const { shot, outcome: o } = s, r = () => Math.random() - 0.5;
-  s.pos = new THREE.Vector3(o.point.x, o.point.y, o.point.z + (result === 'save' ? 0.16 : 0));
-  const v = shot.vel;
-  if (result === 'save') s.vel = part === 'glove' ? null : new THREE.Vector3(v.x * 0.2 + r() * 3 + Math.sign(o.point.x - stance.x) * 1.2, 0.6 + Math.random(), 2.2 + Math.random() * 2.5);
-  else if (result === 'post') s.vel = new THREE.Vector3(Math.sign(o.point.x) * 3 + r() * 4, 1 + Math.random() * 2, 4);
-  else s.vel = new THREE.Vector3(v.x, (o.point.y - shot.at(o.t - 0.01).y) / 0.01, v.z);
+  // From here the puck is loose on the rink, so it is tracked in rink coordinates.
+  const o = s.outcome, place = s.placeAt(o.t), r = () => Math.random() - 0.5;
+  const before = s.shot.at(o.t - 0.01), [x, z] = toRink(place, o.point.x, o.point.z), [x1, z1] = toRink(place, before.x, before.z);
+  const v = { x: (x - x1) / 0.01, y: (o.point.y - before.y) / 0.01, z: (z - z1) / 0.01 };
+  s.pos = new THREE.Vector3(x, o.point.y, z);
+  if (part === 'glove') s.vel = null;
+  else if (part) { // off his gear, or off the teammate
+    const pace = Math.hypot(v.x, v.z), k = (2.2 + Math.random() * 2.5) / pace;
+    s.vel = new THREE.Vector3(-v.x * k + r() * 4, 0.6 + Math.random(), -v.z * k + r() * 1.5); s.pos.addScaledVector(s.vel, 0.16 / Math.hypot(s.vel.x, s.vel.z));
+  } else if (result === 'post') s.vel = new THREE.Vector3(Math.sign(net.x) * 3 + r() * 4, 1 + Math.random() * 2, 4);
+  else s.vel = new THREE.Vector3(v.x, v.y, v.z);
 }
 
 function movePuck(s, dt) {
-  const { result, part } = s.outcome;
-  if (result === 'save' && part === 'glove') { // stays in the glove
-    const pose = poseAt(s.plan, stance, Math.min(s.t, settleTime(s.outcome, s.plan.level)));
-    return s.pos.set(pose.x + pose.glove[0], pose.glove[1], place.goalieZ + 0.03);
-  }
-  if (!s.vel) return;
+  if (!s.vel) return; // in his glove
   s.vel.y -= G * dt; s.pos.addScaledVector(s.vel, dt);
   if (s.pos.y < PUCK.halfH) { s.pos.y = PUCK.halfH; s.vel.y = Math.abs(s.vel.y) > 0.6 ? -s.vel.y * 0.3 : 0; s.vel.x *= 0.995; s.vel.z *= 0.995; }
-  if (result === 'goal') { // the net catches it
-    const depth = place.goalZ - 0.9 + 0.38 * Math.min(s.pos.y / NET.h, 1);
+  if (s.outcome.result === 'goal') { // the net catches it
+    const depth = -0.9 + 0.38 * Math.min(s.pos.y / NET.h, 1), side = NET.halfW - 0.1;
     if (s.pos.z < depth) { s.pos.z = depth; s.vel.set(s.vel.x * 0.05, Math.min(s.vel.y, 0) * 0.2, 0.5); }
-    const side = NET.halfW - 0.1; if (Math.abs(s.pos.x) > side) { s.pos.x = Math.sign(s.pos.x) * side; s.vel.x = 0; }
-  } else if (s.pos.z < place.goalZ + rink.back + 0.1) { s.pos.z = place.goalZ + rink.back + 0.1; s.vel.set(s.vel.x * 0.4, s.vel.y * 0.5, Math.abs(s.vel.z) * 0.25); }
+    if (s.pos.z < -0.05 && Math.abs(s.pos.x) > side) { s.pos.x = Math.sign(s.pos.x) * side; s.vel.x = 0; }
+  } else bounce(s.pos, s.vel);
+}
+
+/** Where to draw the puck, in room coordinates. */
+function puckInRoom(s, place, pose) {
+  if (!s.done) return s.shot.at(s.t);
+  if (!s.vel) return { x: place.goalieX + pose.x + pose.glove[0], y: pose.glove[1], z: place.goalieZ + 0.03 };
+  const [x, z] = toRoom(place, s.pos.x, s.pos.z); return { x, y: s.pos.y, z };
 }
 
 // ---- Modes
 function banner(html, ms) { $('center').innerHTML = html; $('center').hidden = false; clearTimeout(bannerTimer); if (ms) bannerTimer = setTimeout(() => { $('center').hidden = true; }, ms); }
 function setMode(m) {
-  mode = m; clearTimeout(bannerTimer); $('center').hidden = true; $('game').hidden = m !== 'timed';
-  round = m === 'timed' ? { state: 'countdown', left: 3.999, score: 0, goals: 0, shots: 0, streak: 0, shown: null, source: input, player: players.current } : null;
-  $('score').textContent = 0; $('streak').textContent = ''; $('clock').textContent = ROUND;
+  mode = m; clearTimeout(bannerTimer); $('center').hidden = true; $('game').hidden = m === 'free';
+  live = null; trip = null; puck.visible = false; stance = setStance(level());
+  round = m === 'free' ? null : { state: 'countdown', left: m === 'timed' ? 3.999 : GET_SET, attempt: 1, score: 0, goals: 0, shots: 0, streak: 0, shown: null, source: input, player: players.current };
+  if (m in RUSHES) startTrip();
+  $('score').textContent = 0; $('streak').textContent = ''; $('unit').textContent = m === 'timed' ? 'sec' : `of ${ATTEMPTS}`; $('clock').textContent = m === 'timed' ? ROUND : 1;
 }
+function startTrip() { trip = { run: makeRush(mode, venue, level()), t: 0, pace: 1, stride: 0 }; stance = setStance(level()); live = null; puck.visible = false; }
+
 function tickRound(dt) {
-  if (!round || round.state === 'over') return;
+  if (!round || round.state === 'over' || players.isOpen) return;
+  if (mode in RUSHES) return tickTrip(dt);
   round.left -= dt;
-  const n = Math.ceil(round.left);
   if (round.state === 'countdown') {
     const c = Math.floor(round.left);
     if (c !== round.shown && c > 0) { round.shown = c; banner(c); play('beep'); }
     if (round.left <= 1) { round.state = 'running'; round.left = ROUND; banner('Shoot!', 700); }
     return;
   }
-  $('clock').textContent = Math.max(0, n);
-  // A shot already in the air at the buzzer still counts.
-  if (round.left <= 0 && !(live && !live.done)) {
-    round.state = 'over';
-    const { player, score, goals, shots: n, source } = round, old = player && source === input ? players.best(player, 'timed') : null;
-    const line = !n ? 'No shots taken' : !player ? 'Playing as a guest, so not saved' : score > (old || 0) ? 'New personal best' : `Personal best: ${old || 0}`;
-    banner(`${score} points<small>${goals} goals on ${n} shots</small><small>${line}</small><small>2: play again &nbsp; N: next player &nbsp; 1: free shoot</small>`);
-    if (n) players.save(player, 'rounds', { source, mode: 'timed', goalie: settings.level, distance: settings.distance, score, goals, shots: n });
-    play('miss');
+  $('clock').textContent = Math.max(0, Math.ceil(round.left));
+  if (round.left <= 0 && !(live && !live.done)) endRound(); // a shot already in the air at the buzzer still counts
+}
+
+function tickTrip(dt) {
+  if (round.state === 'countdown') {
+    round.left -= dt; const c = Math.ceil(round.left);
+    if (c !== round.shown && c > 0) { round.shown = c; banner(`${c}<small>${RUSHES[mode]}, attempt ${round.attempt} of ${ATTEMPTS}</small><small>Puck on the pad. Shoot whenever you see an opening.</small>`); }
+    if (round.left <= 0) { round.state = 'running'; $('center').hidden = true; play('whistle'); }
+    return;
   }
+  if (live && !live.done) trip.t = trip.from + live.t; // the shot and the skating share one clock
+  else {
+    if (live?.done || trip.t > trip.run.end) trip.pace = Math.max(0, trip.pace - dt * 1.8); // glide to a stop
+    trip.t = Math.min(trip.t + dt * trip.pace, Math.max(trip.t, trip.run.end + 0.25));
+  }
+  if (!live && trip.t < trip.run.end && (trip.stride -= dt) < 0) { trip.stride = 0.38; play('stride'); }
+  // Allow for a puck that left the stick in time but hasn't been reported yet.
+  trip.over = !live && trip.t >= trip.run.end ? (trip.over || 0) + dt : 0;
+  if (trip.over > 0.9 && !trip.missed) { trip.missed = true; round.streak = 0; showResult('No shot', 'none', null); }
+  if (trip.over > 2.2 || (live?.done && live.t > live.outcome.t + 2.2)) nextTrip();
+}
+function nextTrip() {
+  if (round.attempt === ATTEMPTS) return endRound();
+  round.attempt++; $('clock').textContent = round.attempt; round.state = 'countdown'; round.left = GET_SET; round.shown = null; startTrip();
+}
+
+function endRound() {
+  round.state = 'over';
+  const { player, score, goals, shots: n, source } = round, old = player && source === input ? players.best(player, mode) : null;
+  const line = !n ? 'No shots taken' : !player ? 'Playing as a guest, so not saved' : score > (old || 0) ? 'New personal best' : `Personal best: ${old || 0}`;
+  const key = { timed: 2, shootout: 3, rush: 4 }[mode];
+  banner(`${score} points<small>${goals} goals on ${n} shots</small><small>${line}</small><small>${key}: play again &nbsp; N: next player &nbsp; 1: free shoot</small>`);
+  if (n) players.save(player, 'rounds', { source, mode, goalie: settings.level, spot: mode in RUSHES ? 'rush' : settings.spot, distance: Math.round(spotLayout.dist / FT), score, goals, shots: n });
+  play('miss');
 }
 
 // ---- Panels
@@ -148,8 +199,8 @@ function notice(text, bad) {
   clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 3500);
 }
 const players = new Players({
-  setup: () => ({ goalie: settings.level, distance: settings.distance }), onNotice: notice,
-  onChange: () => { if (round?.state === 'over') setMode('timed'); drawStats(); showResult('Ready', '', null); },
+  setup: () => ({ goalie: settings.level, spot: settings.spot }), onNotice: notice,
+  onChange: () => { if (round?.state === 'over') setMode(mode); drawStats(); showResult('Ready', '', null); },
 });
 function drawStats() {
   const s = shots.filter((q) => q.player === players.current?.id), goals = s.filter((q) => q.result === 'goal').length, mph = s.map((q) => q.mph).filter(Boolean);
@@ -171,20 +222,23 @@ function drawStats() {
   }
 }
 // ---- Input
-const cycle = (list, v) => list[(list.indexOf(v) + 1) % list.length];
+const cycle = (list, v, by = 1) => list[(list.indexOf(v) + by + list.length) % list.length];
+const leaveRound = () => { if (round) setMode('free'); };
+const changeSpot = (by) => { if (!midRound()) { settings.spot = cycle(SPOT_KEYS, settings.spot, by); leaveRound(); reposition(); } };
 const exportCsv = () => { const a = document.createElement('a'); a.href = '/api/shots.csv'; a.download = ''; a.click(); };
 const midRound = () => round && round.state !== 'over'; // no changing the goalie halfway through a scored round
 const actions = {
   players: () => { if (!midRound()) players.open(); },
   next: () => { if (!midRound()) players.next(); },
-  free: () => setMode('free'), timed: () => setMode('timed'),
-  level: () => { if (!midRound()) { settings.level = cycle(LEVEL_KEYS, settings.level); reposition(); } },
-  distance: () => { if (!midRound()) { settings.distance = cycle(DISTANCES, settings.distance); reposition(); } },
+  free: () => setMode('free'), timed: () => setMode('timed'), shootout: () => setMode('shootout'), rush: () => setMode('rush'),
+  level: () => { if (!midRound()) { settings.level = cycle(LEVEL_KEYS, settings.level); leaveRound(); reposition(); } },
+  spot: () => changeSpot(1), spotBack: () => changeSpot(-1),
+  go: () => { if (trip && round.state === 'countdown') round.left = Math.min(round.left, 1); }, // ready early
   full: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()),
   export: exportCsv,
   reset: () => { shots = shots.filter((q) => q.player !== players.current?.id); drawStats(); showResult('Ready', '', null); },
 };
-const keys = { 1: 'free', 2: 'timed', g: 'level', d: 'distance', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next' };
+const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next' };
 addEventListener('keydown', (e) => { unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (players.isOpen) { if (e.key === 'Escape' || (e.key.toLowerCase() === 'p' && e.target.tagName !== 'INPUT')) players.close(); return; }
   const a = keys[e.key.toLowerCase()]; if (a) { e.preventDefault(); actions[a](); } });
@@ -210,7 +264,7 @@ function connect() {
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
     if (m.type === 'hello') { input = m.source === 'cameras' ? 'camera' : m.source; players.load(input); link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
-    else if (m.type === 'shot') takeShot({ x: m.x, y: m.y, speed: m.speed, flightSpeed: m.flight_speed });
+    else if (m.type === 'shot') takeShot({ x: m.x, y: m.y, speed: m.speed, flightSpeed: m.flight_speed, age: m.age });
     else if (m.type === 'unseen') showResult('Shot not located', 'none', m.speed);
   };
   ws.onclose = () => { link.className = 'bad'; link.textContent = 'Tracker disconnected'; setTimeout(connect, 1500); };
@@ -227,18 +281,28 @@ renderer.setAnimationLoop((now) => {
   if (live) {
     const s = live; s.t += dt;
     if (!s.done && s.t >= s.outcome.t) finish(s);
-    if (s.done) movePuck(s, dt); else s.pos = s.shot.at(s.t);
-    // Until a real puck reaches the tarp plane there is nothing virtual to draw.
-    puck.visible = s.simulated || s.done || s.pos.z < 0; puck.position.copy(s.pos);
-    if (s.t > s.outcome.t + 2.2) { live = null; puck.visible = false; stance = setStance(level(), place); easeFrom = shownPose; easeT = 0; }
+    if (s.done) movePuck(s, dt);
+    if (!trip && s.t > s.outcome.t + 2.2) { live = null; stance = setStance(level()); easeFrom = shownPose; easeT = 0; }
   }
-  let pose = poseAt(live?.plan, stance, live ? Math.min(live.t, settleTime(live.outcome, live.plan.level)) : 0);
+  const place = layoutNow();
+  let pose = poseAt(live?.plan, stance, live ? Math.min(live.t, settleTime(live.outcome, live.plan)) : 0, place.spread);
   if (easeFrom && !live && easeT < 0.6) { // skate back to the set position
     easeT += dt; const u = Math.min(1, easeT / 0.6), e = u * u * (3 - 2 * u), out = {};
     for (const k in pose) out[k] = Array.isArray(pose[k]) ? pose[k].map((v, i) => easeFrom[k][i] + (v - easeFrom[k][i]) * e) : easeFrom[k] + (pose[k] - easeFrom[k]) * e;
     pose = out;
   }
-  shownPose = pose; goalie.update(pose, place.goalieZ, now / 1000, puck.visible ? puck.position : padSpot);
+  shownPose = pose;
+  if (live) {
+    const p = puckInRoom(live, place, pose); puck.position.set(p.x, p.y, p.z);
+    // Until a real puck reaches the tarp plane there is nothing virtual to draw.
+    puck.visible = live.simulated || live.done || p.z < 0;
+  } else puck.visible = false;
+  rink.group.position.set(place.goalX, 0, place.goalZ); rink.group.rotation.y = place.turn;
+  skater.visible = place.trafficZ !== undefined;
+  if (skater.visible) { skater.position.set(place.trafficX + stance.traffic, 0, place.trafficZ); skater.rotation.y = Math.sin(now / 900) * 0.03; }
+  $('stage').classList.toggle('clear', !!trip && round.state === 'running' && !live && !trip.missed); // nothing in front of the net while you look for a hole
+  $('where').textContent = `${trip ? RUSHES[mode] : SPOTS[settings.spot].label}, ${Math.round(place.dist / FT)} ft`;
+  goalie.update(pose, place.goalieX, place.goalieZ, now / 1000, puck.visible ? puck.position : padSpot);
   lamp = Math.max(0, lamp - dt / 1.8); rink.setLamp(lamp > 0 ? 0.6 + 0.4 * Math.sin(now / 60) : 0);
   renderer.render(scene, camera);
 });

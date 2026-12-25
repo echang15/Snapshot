@@ -332,8 +332,8 @@ class ShotFuser:
             r = fit_release(match[-1].track, self.venue, i.x)[0] if match else None
             self.releases.clear()
             if r:
-                return self._message("shot", x=i.x, y=i.y, speed=r.speed, flight_speed=path / (i.t - r.t), speed_from="side")
-            return self._message("shot", x=i.x, y=i.y, speed=i.speed, flight_speed=i.flight_speed, speed_from=i.speed and "tarp")
+                return self._message("shot", x=i.x, y=i.y, speed=r.speed, flight_speed=path / (i.t - r.t), speed_from="side", age=now - i.t)
+            return self._message("shot", x=i.x, y=i.y, speed=i.speed, flight_speed=i.flight_speed, speed_from=i.speed and "tarp", age=now - i.t)
         # A release with no impact: the puck missed the tarp or the tarp camera missed the puck.
         if self.releases and now - self.releases[0].t > 1.6:
             r = self.releases.popleft()

@@ -45,6 +45,7 @@ def test_shot_is_located_and_timed(x, y, mph):
     print(f"{mph} mph ({x:+.2f},{y:.2f}): off by {err * 100:.1f} cm, "
           f"speed {m['speed'] / MPH:.1f}, by flight time {m['flight_speed'] / MPH:.1f}, latency {latency * 1000:.0f} ms")
     assert err < 0.03
+    assert 0 <= m["age"] < 0.1
     assert abs(m["speed"] / shot.launch_speed - 1) < 0.03   # launch speed: what the game displays
     assert abs(m["flight_speed"] / MPH / mph - 1) < 0.03    # average speed: what the flight uses
     assert latency < 0.08

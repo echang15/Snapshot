@@ -193,7 +193,8 @@ def serve(cfg, source, clip=None, open_browser=True, store=None):
         v = config.venue_m(cfg)
         return web.json_response({"puckToTarp": v["puck_to_tarp"], "puckX": v["puck_x"], "viewHeight": v["view_height"],
                                   "imageWidth": v["image_width"], "imageHeight": v["image_height"],
-                                  "imageBottom": v["image_bottom"]})
+                                  "imageBottom": v["image_bottom"],
+                                  "displayLag": cfg.get("display_lag_ms", 60) / 1000})
 
     def png(draw):
         async def handler(_):

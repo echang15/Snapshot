@@ -17,7 +17,26 @@ The detailed goalie needs a computer with a real graphics card for smooth motion
     python -m snapshot synthetic    # simulated camera footage through the real tracker
 
 Move the mouse to the top edge for the menu. Keys: `P` players, `N` next player, `1` free shoot, `2` 60 seconds,
-`G` goalie level, `D` shot distance, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
+`3` shootout, `4` rush, `S`/`A` next/previous shooting spot, `Space` start a rush early, `G` goalie level, `F` full screen, `E` export every shot as CSV, `R` clear this session's stats.
+
+## Shooting spots and modes
+
+You always shoot from the same pad. The picture turns and moves so the net is where it would be from that spot.
+
+| Spot (`S`) | Distance to the net | |
+|---|---|---|
+| Front of net, slot, high slot | 18, 25, 35 ft | Straight on |
+| Left and right circle | 30 ft | From the faceoff dot; the goalie comes across to face you |
+| Left and right point | 65 ft | A teammate screens the goalie, who sees the puck late. Hit the teammate and the shot is blocked |
+
+Free shoot and 60 seconds use the chosen spot. The two skating modes give you five attempts each:
+
+- **Shootout (`3`):** you start at centre ice and weave in.
+- **Rush (`4`):** you come down one wing at full speed and either cut across the front or stay wide.
+
+Put a puck on the pad during the countdown, watch the goalie, and shoot once at any moment. He starts well out and backs in,
+follows your sideways moves a little late, and opens his legs when he pushes across. An attempt ends about 19 ft
+from the net, because the tarp itself is 15 ft away.
 
 ## Players and records
 
@@ -25,9 +44,9 @@ Press `P` to add players and see everyone's records, and `N` to hand over betwee
 
 - **Hardest shot:** any shot with a measured speed, including misses.
 - **Free shoot best:** the longest run of goals in a row.
-- **60 seconds best:** the highest score.
+- **60 seconds, shootout and rush bests:** the highest score in each.
 
-The two bests are kept separately for each goalie level and distance, because a streak against a Youth goalie isn't
+These are kept separately for each goalie level, and for each spot where you choose one, because a streak against a Youth goalie isn't
 comparable to one against a Pro. Mouse and demo shots never count toward real records. Shots by "Guest" aren't saved.
 Everything is stored on this computer in `data/snapshot.db`; copy that file to back it up.
 
@@ -73,6 +92,8 @@ projector, and keep people out of the side camera's area. Hang the tarp loose so
 5. **Side camera, if you have one:** set `enabled` to `true` and its `index`, run `python -m snapshot lens side`, then mark the four `side_marks_ft` points directly above the shooting line (3 and 11 ft from the
    tarp, on the floor and 4 ft up; two upright sticks work). Run `python -m snapshot calibrate side` and click them.
 6. `python -m snapshot play`
+7. `display_lag_ms` is the delay from the computer to the tarp, used only in shootout and rush to work out what you were looking
+   at when you shot. 60 is a guess. To measure it, film the laptop screen and the tarp together in slow motion.
 
 Recalibrate whenever a camera, the projector or the tarp moves.
 
@@ -90,12 +111,12 @@ Recalibrate whenever a camera, the projector or the tarp moves.
 
 ## How scoring works
 
-- The goalie stands exactly at the tarp, life-size, with the goal line 3 ft behind him. Longer shot distances
+- From the front, the goalie stands exactly at the tarp, life-size, with the goal line 3 ft behind him. Other spots
   move both of them back "into" the picture and give him more time to react.
 - Your shot's measured speed sets how long he has. The levels change reaction time, hand and leg speed, how well
   he reads the shot and how well he covers the angle. From 15 ft, a 60 mph shot takes 0.17 s, so even good
   goalies mostly rely on position, as in real life.
-- The result uses measured speed and placement, so projector lag never costs you a goal.
+- The result uses measured speed and placement, so projector lag doesn't matter except in shootout and rush (see `display_lag_ms`).
 - If speed can't be measured, placement still counts and the speed shows `--` rather than a guess. The goalie then
   reacts as if it were a 50 mph shot.
 
@@ -106,7 +127,7 @@ Recalibrate whenever a camera, the projector or the tarp moves.
 | `game/sim.js` | Physics, goalie, scoring |
 | `game/goalie.js`, `rig.js`, `assets/` | The goalie: animation, skeleton, models |
 | `game/rink.js`, `main.js` | Arena; game loop and stats |
-| `tools/build_goalie.py` | Builds the goalie's gear and jersey. Edit its colours to match your team |
+| `tools/build_goalie.py` | Builds the goalie and the teammate. Edit its colours to match your team |
 | `tools/check_outline.cjs` | Checks that the visible goalie matches the scoring |
 | `game/players.js`, `snapshot/players.py` | Players screen; saved shots and records |
 | `snapshot/geometry.py` | Lens correction and camera position |

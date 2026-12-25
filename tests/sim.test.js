@@ -1,51 +1,87 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FT, MPH, NET, LEVELS, layout, makeShot, setStance, planSave, poseAt, hitPart, resolveShot, points } from '../game/sim.js';
+import { skeleton } from '../game/rig.js';
+import { FT, MPH, NET, LEVELS, SPOTS, RUSHES, spotPlace, spotDistance, toRoom, toRink, makeRush, makeShot, setStance, planSave, poseAt, hitPart, resolveShot, points } from '../game/sim.js';
 
 const venue = { puckToTarp: 15 * FT, puckX: 0, viewHeight: 2 * FT };
-const place = layout(venue, 18 * FT);
 const still = { x: 0, gloveY: 0, blockerY: 0 };
 const rng = (s) => () => (s = (s * 16807) % 2147483647) / 2147483647;
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} vs ${b}`);
+const front = spotPlace(venue, SPOTS.front);
 
-function shoot(x, y, mph, level = LEVELS.college, stance = still, pl = place, r = () => 0.5) {
-  const s = makeShot(pl, x, y, mph * MPH);
-  return resolveShot(s, planSave(level, stance, pl, s, r), stance, pl);
+/** Shoot at a point on the tarp. at: layout as a function of time after release. */
+function shoot(x, y, mph, level = LEVELS.college, stance = still, at = () => front, r = () => 0.5) {
+  const s = makeShot(at(0), x, y, mph * MPH);
+  return resolveShot(s, planSave(level, stance, at, s, r), stance, at);
+}
+/** Where a point in the net's opening is drawn on the tarp: this is what a player aims at. */
+function drawn(place, nx, ny) {
+  const [x, z] = toRoom(place, nx, 0), u = place.puckZ / (place.puckZ - z);
+  return [place.puckX + (x - place.puckX) * u, place.viewY + (ny - place.viewY) * u];
 }
 
-test('goalie stands at the tarp at the default distance', () => near(place.goalieZ, 0));
+test('at the default spot the goalie stands exactly at the tarp, life-size', () => { near(front.goalieZ, 0); near(front.goalieX, 0); });
+
+test('spots are at true rink positions', () => {
+  assert.equal(spotDistance(SPOTS.leftCircle), 30); assert.equal(spotDistance(SPOTS.rightPoint), 65);
+  for (const s of Object.values(SPOTS)) {
+    const p = spotPlace(venue, s), [x, z] = toRink(p, 0, p.puckZ); // the shooter, in rink terms
+    near(x, s.side * FT, 1e-9); near(z, s.out * FT, 1e-9);
+    assert.ok(p.goalieZ <= 1e-9, 'goalie is never in front of the tarp');
+    const back = toRoom(p, 1.2, -0.7); near(toRink(p, ...back)[0], 1.2); near(toRink(p, ...back)[1], -0.7);
+  }
+});
+
+test('from the right circle the left post is the far one', () => {
+  const p = spotPlace(venue, SPOTS.rightCircle), far = toRoom(p, -NET.halfW, 0), close = toRoom(p, NET.halfW, 0);
+  assert.ok(far[1] < close[1]); assert.ok(far[0] < close[0]);
+});
 
 test('flight passes through the measured tarp point at the measured speed', () => {
-  const s = makeShot(place, 0.5, 0.9, 60 * MPH), p = s.at(s.tarpTime);
+  const s = makeShot(front, 0.5, 0.9, 60 * MPH), p = s.at(s.tarpTime);
   near(p.x, 0.5); near(p.y, 0.9); near(p.z, 0);
   near(s.tarpTime, Math.hypot(0.5, 0.8873, 15 * FT) / (60 * MPH), 1e-4);
 });
 
-test('what you see is what you hit: the visible crossbar is the scoring crossbar', () => {
-  for (const ft of [18, 25, 35]) {
-    const pl = layout(venue, ft * FT), u = pl.puckZ / (pl.puckZ - pl.goalZ);
-    const bar = pl.viewY + (NET.h - pl.viewY) * u; // where the crossbar is drawn on the tarp
-    assert.equal(shoot(0.8 * u, bar - 0.06 * u, 80, LEVELS.youth, still, pl).result, 'goal', `${ft} ft under`);
-    assert.equal(shoot(0.8 * u, bar + 0.12 * u, 80, LEVELS.youth, still, pl).result, 'miss', `${ft} ft over`);
+test('what you see is what you hit: aiming at a drawn point of the net hits that point, from every spot', () => {
+  for (const [name, spot] of Object.entries(SPOTS)) {
+    const p = spotPlace(venue, spot);
+    for (const [nx, ny] of [[-0.8, 1.1], [0.8, 1.1], [0.8, 0.3], [-0.8, 0.3], [0, 0.6]]) {
+      const [x, y] = drawn(p, nx, ny), out = shoot(x, y, 80, LEVELS.youth, still, () => p);
+      near(out.net.x, nx, 0.01); near(out.net.y, ny, 0.01);
+    }
+    const [x, y] = drawn(p, 0.8, NET.h + 0.12);
+    assert.equal(shoot(x, y, 80, LEVELS.youth, still, () => p).result, 'miss', name);
   }
 });
 
 test('top corner beats a goalie with no time; chest shot does not', () => {
   assert.equal(shoot(0.68, 1.02, 75).result, 'goal');
-  const s = shoot(0, 0.9, 75);
+  const s = shoot(0, 0.8, 75);
   assert.equal(s.result, 'save'); assert.equal(s.part, 'body');
 });
 
 test('wide and high shots miss, frame shots hit the post', () => {
   assert.equal(shoot(1.1, 0.5, 60).result, 'miss');
   assert.equal(shoot(0.72, 1.36, 60).result, 'miss');
-  const u = place.puckZ / (place.puckZ - place.goalZ);
-  assert.equal(shoot((NET.halfW + 0.01) * u, 0.7, 70, LEVELS.youth).result, 'post');
+  assert.equal(shoot(...drawn(front, NET.halfW + 0.01, 0.75), 70, LEVELS.youth).result, 'post');
 });
 
-test('more time means more saves: slower or longer shots', () => {
+test('more time means more saves', () => {
   assert.equal(shoot(0.68, 0.95, 75).result, 'goal');
   assert.equal(shoot(0.68, 0.95, 25).result, 'save');
+});
+
+test('his hands never leave his arms', () => {
+  const r = rng(11);
+  for (let i = 0; i < 400; i++) {
+    const level = Object.values(LEVELS)[i % 4], stance = setStance(level, r), s = makeShot(front, r() * 4 - 2, r() * 1.6, (20 + r() * 60) * MPH);
+    const plan = planSave(level, stance, () => front, s, r);
+    for (let t = 0; t < 1.2; t += 0.05) {
+      const pose = poseAt(plan, stance, t, r()), k = skeleton(pose);
+      for (const h of ['glove', 'blocker']) assert.ok(Math.hypot(k[h].wrist[0] - pose[h][0], k[h].wrist[1] - pose[h][1]) < 0.005, `${h} at ${t}`);
+    }
+  }
 });
 
 test('butterfly closes the ice', () => {
@@ -53,26 +89,49 @@ test('butterfly closes the ice', () => {
   for (let x = -0.8; x <= 0.8; x += 0.02) assert.ok(hitPart(pose, x, 0.05), `gap at ${x}`);
 });
 
-test('save percentage rises with level and distance', () => {
-  const rate = (level, ft, mph) => {
-    const pl = layout(venue, ft * FT), r = rng(7);
-    let saves = 0, on = 0;
-    for (let i = 0; i < 4000; i++) {
-      const u = pl.puckZ / (pl.puckZ - pl.goalZ);
-      const nx = (r() * 2 - 1) * 0.86, ny = r() * 1.18;
-      const y = pl.viewY + (ny - pl.viewY) * u;
-      const res = shoot(nx * u, y, mph, level, setStance(level, pl, r), pl, r);
-      if (res.result === 'save') saves++;
-      if (res.result === 'save' || res.result === 'goal') on++;
+test('rushes: you skate in smoothly, he backs in, and moving across opens him up', () => {
+  for (const kind of Object.keys(RUSHES)) for (let seed = 1; seed < 40; seed++) {
+    const run = makeRush(kind, venue, LEVELS.college, rng(seed * 7919));
+    assert.ok(run.end > 2 && run.end < 6, `${kind} lasts ${run.end}`);
+    let before = run.at(0), widest = 0;
+    assert.ok(before.dist > 80 * FT);
+    for (let t = 0.05; t <= run.end; t += 0.05) {
+      const p = run.at(t);
+      assert.ok(p.dist < before.dist, 'always closing'); assert.ok(p.goalieZ <= 0);
+      assert.ok(Math.abs(p.turn - before.turn) < 0.12 && Math.abs(p.goalieX - before.goalieX) < 0.12, 'no jumps');
+      widest = Math.max(widest, p.spread); before = p;
+    }
+    assert.ok(widest > 0.15, `${kind} never opens him (${widest})`);
+    near(before.dist, 19 * FT, 0.4);
+  }
+});
+
+test('a quicker goalie keeps up better with a shooter moving across', () => {
+  const off = (level) => { let sum = 0; for (let s = 1; s < 30; s++) { const run = makeRush('rush', venue, level, rng(s * 104729)); for (let t = 1; t < run.end; t += 0.1) sum += Math.abs(run.at(t).goalieX); } return sum; };
+  assert.ok(off(LEVELS.pro) < off(LEVELS.youth) * 0.7);
+});
+
+test('save percentage is believable everywhere, and nothing is unbeatable', () => {
+  const rate = (level, mph, layoutFor) => {
+    const r = rng(7); let saves = 0, on = 0;
+    for (let i = 0; i < 1200; i++) {
+      const at = layoutFor(r), speed = mph + (r() - 0.5) * 20;
+      const [x, y] = drawn(at(15 * FT / (speed * MPH)), (r() * 2 - 1) * 0.86, 0.02 + r() * 1.14);
+      const res = shoot(x, y, speed, level, setStance(level, r), at, r).result;
+      saves += res === 'save'; on += res === 'save' || res === 'goal';
     }
     return saves / on;
   };
-  const table = Object.entries(LEVELS).map(([k, l]) => [k, rate(l, 18, 40), rate(l, 18, 60), rate(l, 35, 60)]);
-  console.table(table.map(([level, a, b, c]) => ({ level, '18ft 40mph': a.toFixed(2), '18ft 60mph': b.toFixed(2), '35ft 60mph': c.toFixed(2) })));
-  for (let i = 1; i < table.length; i++) assert.ok(table[i][1] >= table[i - 1][1] - 0.02);
-  // From farther out he covers less angle, so distance only helps goalies quick enough to use the time.
-  for (const row of table) assert.ok(Math.max(...row.slice(1)) < 0.97, `${row[0]} is unbeatable`);
-  for (const row of table.slice(1)) assert.ok(row[3] >= row[2] - 0.02);
+  const cases = Object.fromEntries(Object.entries(SPOTS).filter(([k]) => !k.startsWith('left')).map(([k, s]) => { const p = spotPlace(venue, s); return [k, () => () => p]; }));
+  for (const kind of Object.keys(RUSHES)) cases[kind] = null;
+  const table = {};
+  for (const [k, l] of Object.entries(LEVELS)) {
+    table[k] = {};
+    for (const c in cases) table[k][c] = +rate(l, 65, cases[c] || ((r) => { const run = makeRush(c, venue, l, r), t0 = run.end - 0.25 - r() * 0.9; return (t) => run.at(t0 + t); })).toFixed(2);
+  }
+  console.table(table);
+  for (const k in table) for (const c in table[k]) assert.ok(table[k][c] > 0.35 && table[k][c] < 0.97, `${k} from ${c}: ${table[k][c]}`);
+  for (const c in cases) assert.ok(table.pro[c] > table.youth[c], c);
 });
 
 test('points', () => {

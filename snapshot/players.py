@@ -12,19 +12,23 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS players (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS shots (
   id INTEGER PRIMARY KEY, player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE, time TEXT NOT NULL,
-  source TEXT NOT NULL, mode TEXT NOT NULL, goalie TEXT NOT NULL, distance INTEGER NOT NULL,
+  source TEXT NOT NULL, mode TEXT NOT NULL, goalie TEXT NOT NULL, distance INTEGER NOT NULL, spot TEXT NOT NULL,
   x REAL NOT NULL, y REAL NOT NULL, mph REAL, result TEXT NOT NULL, part TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rounds (
   id INTEGER PRIMARY KEY, player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE, time TEXT NOT NULL,
-  source TEXT NOT NULL, mode TEXT NOT NULL, goalie TEXT NOT NULL, distance INTEGER NOT NULL,
+  source TEXT NOT NULL, mode TEXT NOT NULL, goalie TEXT NOT NULL, distance INTEGER NOT NULL, spot TEXT NOT NULL,
   score INTEGER NOT NULL, goals INTEGER NOT NULL, shots INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS shots_by_player ON shots(player_id, source);
 CREATE INDEX IF NOT EXISTS rounds_by_player ON rounds(player_id, source);
 """
 # Mouse and demo shots are kept apart from real ones, so they can never set a real record.
 SOURCES = {"camera", "mouse", "synthetic", "replay"}
-MODES, RESULTS = {"free", "timed"}, {"goal", "save", "post", "miss"}
-GOALIES, DISTANCES = {"youth", "junior", "college", "pro"}, {18, 25, 35}
+MODES, RESULTS = {"free", "timed", "shootout", "rush"}, {"goal", "save", "post", "miss"}
+SCORED = ("timed", "shootout", "rush")  # modes that end with a score; free shoot counts goal streaks
+GOALIES = {"youth", "junior", "college", "pro"}
+SPOTS = {"front", "slot", "highSlot", "leftCircle", "rightCircle", "leftPoint", "rightPoint", "rush"}
+# Early versions stored only a distance, always straight out from the net.
+OLD_SPOTS = "CASE distance WHEN 25 THEN 'slot' WHEN 35 THEN 'highSlot' ELSE 'front' END"
 
 
 class Invalid(ValueError):
@@ -58,6 +62,11 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(SCHEMA)
+        with self.db:
+            for table in ("shots", "rounds"):
+                if "spot" not in [c["name"] for c in self.db.execute(f"PRAGMA table_info({table})")]:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN spot TEXT NOT NULL DEFAULT 'front'")
+                    self.db.execute(f"UPDATE {table} SET spot = {OLD_SPOTS}")
 
     def _name(self, name):
         name = " ".join(name.split()) if isinstance(name, str) else ""
@@ -87,7 +96,8 @@ class Store:
 
     def _insert(self, table, player_id, d, extra):
         row = {"player_id": player_id, "time": now(), "source": choice(d, "source", SOURCES), "mode": choice(d, "mode", MODES),
-               "goalie": choice(d, "goalie", GOALIES), "distance": choice(d, "distance", DISTANCES), **extra}
+               "goalie": choice(d, "goalie", GOALIES), "distance": int(number(d, "distance", 1, 200)),
+               "spot": choice(d, "spot", SPOTS), **extra}
         try:
             with self.db:
                 self.db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
@@ -116,28 +126,28 @@ class Store:
         return self._records(p, source)
 
     def _records(self, p, source):
-        shots = self.db.execute("SELECT mode, goalie, distance, mph, result FROM shots WHERE player_id = ? AND source = ? ORDER BY id",
+        shots = self.db.execute("SELECT mode, goalie, spot, mph, result FROM shots WHERE player_id = ? AND source = ? ORDER BY id",
                                 (p["id"], source)).fetchall()
-        rounds = self.db.execute("SELECT goalie, distance, MAX(score) AS score FROM rounds WHERE player_id = ? AND source = ? "
-                                 "AND mode = 'timed' GROUP BY goalie, distance ORDER BY score DESC", (p["id"], source)).fetchall()
+        rounds = self.db.execute("SELECT mode, goalie, spot, MAX(score) AS score FROM rounds WHERE player_id = ? AND source = ? "
+                                 "GROUP BY mode, goalie, spot ORDER BY score DESC", (p["id"], source)).fetchall()
         streaks = {}
-        # Consecutive free-shoot goals against the same goalie from the same distance.
-        for (goalie, distance, result), run in groupby((s for s in shots if s["mode"] == "free"),
-                                                       lambda s: (s["goalie"], s["distance"], s["result"])):
+        # Consecutive free-shoot goals against the same goalie from the same spot.
+        for (goalie, spot, result), run in groupby((s for s in shots if s["mode"] == "free"),
+                                                       lambda s: (s["goalie"], s["spot"], s["result"])):
             if result == "goal":
-                key = goalie, distance
+                key = goalie, spot
                 streaks[key] = max(streaks.get(key, 0), sum(1 for _ in run))
-        free = [{"goalie": g, "distance": d, "score": n} for (g, d), n in sorted(streaks.items(), key=lambda kv: -kv[1])]
+        free = [{"goalie": g, "spot": p_, "score": n} for (g, p_), n in sorted(streaks.items(), key=lambda kv: -kv[1])]
         return {"id": p["id"], "name": p["name"], "shots": len(shots), "goals": sum(s["result"] == "goal" for s in shots),
                 "hardest": max((s["mph"] for s in shots if s["mph"] is not None), default=None),
-                "best": {"free": free, "timed": [dict(r) for r in rounds]}}
+                "best": {"free": free, **{m: [{k: r[k] for k in ("goalie", "spot", "score")} for r in rounds if r["mode"] == m] for m in SCORED}}}
 
     def export_csv(self):
-        cols = ["time", "player", "source", "mode", "goalie", "distance_ft", "x_m", "y_m", "mph", "result", "part"]
+        cols = ["time", "player", "source", "mode", "goalie", "spot", "distance_ft", "x_m", "y_m", "mph", "result", "part"]
         out = io.StringIO()
         w = csv.writer(out)
         w.writerow(cols)
-        for r in self.db.execute("SELECT s.time, p.name, source, mode, goalie, distance, x, y, mph, result, part "
+        for r in self.db.execute("SELECT s.time, p.name, source, mode, goalie, spot, distance, x, y, mph, result, part "
                                  "FROM shots s JOIN players p ON p.id = s.player_id ORDER BY s.id"):
             row = list(r)
             if row[1][0] in "=+-@":  # keep spreadsheets from running a name as a formula

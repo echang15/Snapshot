@@ -12,6 +12,7 @@
   <canvas id="view"></canvas>
   <section id="left" class="panel">
     <div id="player">Guest</div>
+    <div id="where"></div>
     <div class="big"><span id="speed">--</span><small>mph</small></div>
     <div id="result" aria-live="polite">Ready</div>
     <dl>
@@ -24,7 +25,7 @@
   </section>
   <section id="right" class="panel">
     <div id="game" hidden>
-      <div class="big"><span id="clock">60</span><small>sec</small></div>
+      <div class="big"><span id="clock">60</span><small id="unit">sec</small></div>
       <div class="score"><span id="score">0</span> pts</div>
       <div id="streak"></div>
     </div>
@@ -34,6 +35,8 @@
       <dt>Hardest</dt><dd id="besthard">--</dd>
       <dt>Streak</dt><dd id="beststreak">--</dd>
       <dt>60 sec</dt><dd id="bestround">--</dd>
+      <dt>Shootout</dt><dd id="bestshootout">--</dd>
+      <dt>Rush</dt><dd id="bestrush">--</dd>
     </dl>
     <div class="key"><i class="g"></i>goal <i class="s"></i>save <i class="m"></i>post or miss</div>
   </section>
@@ -46,8 +49,8 @@
     <p id="empty">Add a name to start keeping records.</p>
     <table id="table">
       <thead>
-        <tr><th rowspan="2">Tap a name to play</th><th rowspan="2">Hardest shot</th><th colspan="2" id="here"></th><th rowspan="2">Best 60 seconds, any setup</th><th rowspan="2"></th></tr>
-        <tr><th>Goal streak</th><th>60 seconds</th></tr>
+        <tr><th rowspan="2">Tap a name to play</th><th rowspan="2">Hardest shot</th><th colspan="2" id="here"></th><th colspan="2" id="here2"></th><th rowspan="2">Best 60 sec, any setup</th><th rowspan="2"></th></tr>
+        <tr><th>Streak</th><th>60 sec</th><th>Shootout</th><th>Rush</th></tr>
       </thead>
       <tbody id="rows"></tbody>
     </table>
@@ -57,13 +60,15 @@
   <nav id="menu">
     <button data-act="players"><b>P</b> Players</button>
     <button data-act="next"><b>N</b> Next player</button>
-    <button data-act="free"><b>1</b> Free shoot</button>
+    <button data-act="free"><b>1</b> Free</button>
     <button data-act="timed"><b>2</b> 60 seconds</button>
-    <button data-act="level"><b>G</b> Goalie: <span id="level"></span></button>
-    <button data-act="distance"><b>D</b> Shot from: <span id="distance"></span></button>
+    <button data-act="shootout"><b>3</b> Shootout</button>
+    <button data-act="rush"><b>4</b> Rush</button>
+    <button data-act="spot"><b>S</b> <span id="spot"></span></button>
+    <button data-act="level"><b>G</b> <span id="level"></span></button>
     <button data-act="full"><b>F</b> Full screen</button>
-    <button data-act="export"><b>E</b> Export CSV</button>
-    <button data-act="reset"><b>R</b> Clear session</button>
+    <button data-act="export"><b>E</b> Export</button>
+    <button data-act="reset"><b>R</b> Clear</button>
   </nav>
 </main>
 <script type="module" src="main.js"></script>

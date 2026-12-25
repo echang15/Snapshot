@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from snapshot.players import Invalid, Store
 
-SETUP = {"source": "camera", "mode": "free", "goalie": "junior", "distance": 18}
+SETUP = {"source": "camera", "mode": "free", "goalie": "junior", "distance": 18, "spot": "front"}
 
 
 @pytest.fixture
@@ -37,15 +37,15 @@ def test_free_shoot_best_is_the_longest_goal_streak(store):
     for _ in range(2):
         shoot(store, p, "goal", goalie="pro")
     assert store.player(p, "camera")["best"]["free"] == [
-        {"goalie": "junior", "distance": 18, "score": 3}, {"goalie": "pro", "distance": 18, "score": 2}]
+        {"goalie": "junior", "spot": "front", "score": 3}, {"goalie": "pro", "spot": "front", "score": 2}]
 
 
-def test_timed_best_is_kept_per_goalie_and_distance(store):
+def test_timed_best_is_kept_per_goalie_and_spot(store):
     p = store.add("Ann")
     for score, goalie in [(400, "junior"), (950, "junior"), (700, "junior"), (300, "pro")]:
         store.add_round(p, {**SETUP, "mode": "timed", "goalie": goalie, "score": score, "goals": 3, "shots": 9})
     assert store.player(p, "camera")["best"]["timed"] == [
-        {"goalie": "junior", "distance": 18, "score": 950}, {"goalie": "pro", "distance": 18, "score": 300}]
+        {"goalie": "junior", "spot": "front", "score": 950}, {"goalie": "pro", "spot": "front", "score": 300}]
 
 
 def test_mouse_shots_never_set_real_records(store):
@@ -76,7 +76,7 @@ def test_removing_a_player_removes_only_their_history(store):
         shoot(store, a, "goal")
 
 
-@pytest.mark.parametrize("bad", [{"mph": 400}, {"mph": "fast"}, {"mph": float("nan")}, {"x": None}, {"source": "x"}, {"distance": 19}])
+@pytest.mark.parametrize("bad", [{"mph": 400}, {"mph": "fast"}, {"mph": float("nan")}, {"x": None}, {"source": "x"}, {"distance": 0}, {"spot": "bench"}])
 def test_bad_shots_are_refused(store, bad):
     with pytest.raises(Invalid):
         shoot(store, store.add("Ann"), "goal", **bad)
@@ -88,3 +88,27 @@ def test_history_survives_a_restart(tmp_path):
     shoot(first, first.add("Ann"), "goal", 66)
     first.db.close()
     assert Store(path).players("camera")[0]["hardest"] == 66
+
+
+def test_rush_modes_keep_their_own_bests(store):
+    p = store.add("Ann")
+    for mode, score in [("shootout", 300), ("shootout", 420), ("rush", 150)]:
+        store.add_round(p, {**SETUP, "mode": mode, "spot": "rush", "score": score, "goals": 2, "shots": 5})
+    best = store.player(p, "camera")["best"]
+    assert best["shootout"][0]["score"] == 420 and best["rush"][0]["score"] == 150 and best["timed"] == []
+
+
+def test_records_from_the_first_version_are_kept(tmp_path):
+    import sqlite3
+    from snapshot.players import SCHEMA
+    path = tmp_path / "s.db"
+    old = sqlite3.connect(path)
+    old.executescript(SCHEMA.replace(" spot TEXT NOT NULL,", ""))
+    old.execute("INSERT INTO players VALUES (1, 'Ann', '')")
+    for d, score in ((18, 500), (25, 700)):
+        old.execute("INSERT INTO rounds (player_id, time, source, mode, goalie, distance, score, goals, shots) VALUES (1, '', 'camera', 'timed', 'pro', ?, ?, 1, 2)", (d, score))
+    old.commit()
+    old.close()
+    for _ in range(2):  # upgrading twice must be harmless
+        best = Store(path).player(1, "camera")["best"]["timed"]
+        assert best == [{"goalie": "pro", "spot": "slot", "score": 700}, {"goalie": "pro", "spot": "front", "score": 500}]

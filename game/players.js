@@ -1,9 +1,9 @@
 // Who is shooting, their saved records, and the players screen.
-import { LEVELS } from './sim.js';
+import { LEVELS, SPOTS, RUSHES } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
-const setupName = (b) => `${LEVELS[b.goalie].label}, ${b.distance} ft`;
+const setupName = (b) => `${LEVELS[b.goalie].label}, ${SPOTS[b.spot].label.toLowerCase()}`;
 
 async function api(method, path, body) {
   const r = await fetch('/api/players' + path, { method, headers: body && { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
@@ -13,7 +13,7 @@ async function api(method, path, body) {
 }
 
 export class Players {
-  /** onChange runs when a different player steps up. setup() gives the current {goalie, distance}. */
+  /** onChange runs when a different player steps up. setup() gives the current {goalie, spot}. */
   constructor({ onChange, onNotice, setup }) {
     Object.assign(this, { onChange, onNotice, setup, list: [], current: null, source: 'mouse', arming: null });
     $('add').addEventListener('submit', (e) => { e.preventDefault(); this.add($('name').value); });
@@ -45,15 +45,14 @@ export class Players {
   }
 
   best(player, mode) {
-    const s = this.setup();
-    return player.best[mode].find((b) => b.goalie === s.goalie && b.distance === s.distance)?.score ?? null;
+    const s = this.setup(), spot = mode in RUSHES ? 'rush' : s.spot;
+    return player.best[mode].find((b) => b.goalie === s.goalie && b.spot === spot)?.score ?? null;
   }
 
   showBests() {
     const p = this.current;
     $('besthard').textContent = p?.hardest ? Math.round(p.hardest) + ' mph' : '--';
-    $('beststreak').textContent = (p && this.best(p, 'free')) ?? '--';
-    $('bestround').textContent = (p && this.best(p, 'timed')) ?? '--';
+    for (const [id, mode] of [['beststreak', 'free'], ['bestround', 'timed'], ['bestshootout', 'shootout'], ['bestrush', 'rush']]) $(id).textContent = (p && this.best(p, mode)) ?? '--';
   }
 
   /** Saves a shot or round for `player`. Resolves to {before, after}, or null for a guest. */
@@ -92,11 +91,11 @@ export class Players {
 
   draw() {
     const here = this.setup(), body = $('rows');
-    $('here').textContent = `${setupName(here)}`;
+    $('here').textContent = setupName(here); $('here2').textContent = LEVELS[here.goalie].label + ' goalie';
     $('kind').textContent = { camera: '', mouse: 'Mouse play is scored separately from real shots.', synthetic: 'Demo shots are scored separately from real shots.', replay: 'Replayed clips are scored separately from live shots.' }[this.source];
     $('empty').hidden = this.list.length > 0; $('table').hidden = !this.list.length;
     const top = (f) => Math.max(0, ...this.list.map((p) => f(p) || 0));
-    const cols = [(p) => p.hardest && Math.round(p.hardest), (p) => this.best(p, 'free'), (p) => this.best(p, 'timed')];
+    const cols = [(p) => p.hardest && Math.round(p.hardest), (p) => this.best(p, 'free'), (p) => this.best(p, 'timed'), (p) => this.best(p, 'shootout'), (p) => this.best(p, 'rush')];
     const leads = cols.map(top);
     body.replaceChildren(...[...this.list].sort((a, b) => (this.best(b, 'timed') || 0) - (this.best(a, 'timed') || 0)).map((p) => {
       const tr = el('tr'), pick = el('button', p.name, 'pick'); if (p.id === this.current?.id) tr.className = 'on';
