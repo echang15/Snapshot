@@ -2,7 +2,7 @@
 // No drawing in here, so it can be unit-tested. The game sends this over its WebSocket; monitor.js draws it.
 
 export const MODES = {
-  free: 'Free shoot', timed: '60 seconds', shootout: 'Shootout', rush: 'Rush',
+  free: 'Free shoot', skate: 'Free skate', timed: '60 seconds', shootout: 'Shootout', rush: 'Rush',
   oneTimer: 'One-timer', rebound: 'Rebounds',
   target: 'Targets', corners: '4 Corners', ladder: 'Shrinking target', quick: 'Quick release',
   plan: 'Weekly plan', match: 'Match',

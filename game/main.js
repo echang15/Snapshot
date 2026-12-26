@@ -25,6 +25,8 @@ import { ShowLights } from './lights.js';
 import { lookOf, FACES, SKINS, VISORS } from './profile.js';
 import { makePlan, progress, PLAN_SHOTS } from './plans.js';
 import { arrows, command, steer, steerGroups } from './clicker.js';
+import { FreeSkate } from './skate.js';
+import { iceMap } from './icemap.js';
 import { MODES, roundOf, sessionOf, careerOf, matchOf, controlOf, leaderboardOf } from './onair.js';
 
 const $ = (id) => document.getElementById(id);
@@ -107,6 +109,8 @@ let replay = null, lastFinished = null, wipeTimer, covered = false; // replay: t
 let show = null; // the match intro or the avatar fitting, while it has the arena
 await loadMotion();
 const habits = new Habits(), guard = new Guard(); // guard: how he plays the puck on your stick
+let skate = null; const pushing = new Set(); // skate: where you are on the ice, in free skate. pushing: the arrow keys held down
+const rinkMap = iceMap((x, z) => { if (skate && !paused()) skate.go(x, z); }); $('rinkmap').append(rinkMap.el);
 let handling = null; // mouse mode: where Shift and the mouse have put the puck, [x, z]
 let input = 'mouse', noticeTimer; // input: where shots come from, as the server reports it
 let shots = []; // this session's shots, all players; the full history is on the server
@@ -121,7 +125,7 @@ const paused = () => !!openPanel() || !$('pattern').hidden || !$('whole').hidden
 const plainLayout = () => (trip ? trip.run.at(trip.t) : spotLayout);
 const stanceNow = () => (live ? stance : withGuard(stance, guard.s));
 const layoutNow = () => guarded(plainLayout(), stanceNow(), live ? live.t : 0);
-const kneels = () => !trip && !!SPOTS[settings.spot].down;
+const kneels = () => !trip && !skate && !!SPOTS[settings.spot].down;
 const newStance = () => {
   stance = setStance(level(), Math.random, kneels(), settings.hand);
   if (settings.adaptive && !round?.rebound) {
@@ -132,7 +136,7 @@ const newStance = () => {
 };
 
 function reposition() {
-  spotLayout = spotPlace(venue, SPOTS[settings.spot]);
+  spotLayout = skate ? skate.place(venue) : spotPlace(venue, SPOTS[settings.spot]);
   $('level').textContent = level().label; $('spot').textContent = SPOTS[settings.spot].label;
   store('settings', settings); players.showBests(); live = null; puck.visible = false; newStance();
 }
@@ -147,7 +151,7 @@ function takeShot({ x, y, speed, flightSpeed, age = 0, simulated, from: start })
   const isRebound = round?.drill === 'rebound' && !!round.rebound;
   if (round?.drill === 'rebound' && live && !isRebound) return;
   $('stage').classList.remove('menu');
-  let placeAt = () => spotLayout, elapsed = 0, release = null;
+  const here = spotLayout; let placeAt = () => here, elapsed = 0, release = null;
   if (round?.drill === 'quick') { // from the signal to the puck leaving the stick
     const flown = simulated ? 0 : makeShot(spotLayout, x, y, flightSpeed || speed, start).tarpTime + age;
     release = round.signalAt === null ? -1 : performance.now() / 1000 - flown - round.signalAt;
@@ -194,7 +198,7 @@ function finish(s) {
   showResult(labels[result], result === 'goal' ? 'goal' : result === 'save' ? 'save' : 'none', s.speed, aim ? aim.text : round?.drill === 'quick' ? (s.release === null ? 'No speed, so no time' : `${s.release.toFixed(2)} s release`) : stance.fooled && result === 'goal' ? `He bit on the ${stance.fooled === 'side' ? 'deke' : 'fake shot'}` : describe(s.outcome));
   {
     const source = s.simulated ? 'mouse' : input;
-    const row = { source, mode, goalie: goalieOf(s.player), spot: trip ? (trip.run.kind === 'oneTimer' ? 'oneTimer' : 'rush') : settings.spot, distance: Math.round(s.placeAt(0).dist / FT), x: +net.x.toFixed(3), y: +net.y.toFixed(3), mph: s.speed ? +(s.speed / MPH).toFixed(1) : null, result, part: part || '', release: s.release === null ? null : +s.release.toFixed(3) };
+    const row = { source, mode, goalie: goalieOf(s.player), spot: trip ? (trip.run.kind === 'oneTimer' ? 'oneTimer' : 'rush') : skate ? 'skate' : settings.spot, distance: Math.round(s.placeAt(0).dist / FT), x: +net.x.toFixed(3), y: +net.y.toFixed(3), mph: s.speed ? +(s.speed / MPH).toFixed(1) : null, result, part: part || '', release: s.release === null ? null : +s.release.toFixed(3) };
     shots.push({ ...row, time: new Date().toISOString(), player: s.player?.id }); if (s.player) steppedUp(s.player.id);
     if (cleared?.player === s.player?.id) cleared = null;
     if (result !== 'goal') cheered = false;
@@ -272,12 +276,14 @@ function banner(html, ms) { $('center').innerHTML = html; $('center').hidden = f
 const esc = (text) => { const e = document.createElement('i'); e.textContent = text; return e.innerHTML; };
 /** Starts a game. extra: `steps` for a practice plan, or `practice`, the one corner to aim at. */
 function setMode(m, extra = {}) {
-  mode = m; clearTimeout(bannerTimer); endShow(); stopReplay(); $('center').hidden = true; $('game').hidden = m === 'free';
+  mode = m; clearTimeout(bannerTimer); endShow(); stopReplay(); $('center').hidden = true; $('game').hidden = m === 'free' || m === 'skate';
   if (m !== 'match') match = null;
   $('right').classList.toggle('vs', m === 'match'); $('versus').hidden = m !== 'match';
   for (const e of document.querySelectorAll('#right [data-m]')) e.hidden = m !== 'free' && e.dataset.m !== m; // in a game, only its own record
+  if (m !== 'skate') skate = null; else if (!skate) { const s = SPOTS[settings.spot]; skate = new FreeSkate(s.side * FT, s.out * FT); }
+  pushing.clear(); spotLayout = skate ? skate.place(venue) : spotPlace(venue, SPOTS[settings.spot]);
   live = null; trip = null; puck.visible = false; newStance();
-  round = m === 'free' ? null : { score: 0, goals: 0, hits: 0, known: null, list: [], shots: 0, streak: 0, source: input, player: players.current, step: 0, ...extra };
+  round = m === 'free' || m === 'skate' ? null : { score: 0, goals: 0, hits: 0, known: null, list: [], shots: 0, streak: 0, source: input, player: players.current, step: 0, ...extra };
   $('score').textContent = 0; $('scoreunit').textContent = m === 'plan' ? `of ${PLAN_SHOTS}` : m === 'corners' ? 'shots' : m === 'ladder' ? 'hits' : 'pts'; $('streak').textContent = '';
   if ((m === 'target' || m === 'ladder') && players.current && !extra.practice) { const r = round; players.history().then((old) => { r.known = summarize(old); }, () => {}); } // so it can favour your weak spots
   if (round) beginDrill(m === 'plan' ? extra.steps[0] : m === 'match' ? turnDrill() : { ...DRILLS[m], zone: extra.practice });
@@ -445,6 +451,8 @@ function wipe(change) {
   clearTimeout(wipeTimer); $('wipe').hidden = true; void $('wipe').offsetWidth; $('wipe').hidden = false;
   wipeTimer = setTimeout(() => { covered = true; change(); covered = false; wipeTimer = setTimeout(() => { $('wipe').hidden = true; }, 420); }, 330);
 }
+/** A round against the clock, which a replay would hold up. */
+const timing = () => !!round && round.state !== 'over' && ['timed', 'quick'].includes(round.drill);
 function startReplay(entry, auto = false) {
   if (!entry || replay) return;
   wipe(() => {
@@ -720,7 +728,7 @@ function drawStats() {
 // ---- Input
 const cycle = (list, v, by = 1) => list[(list.indexOf(v) + by + list.length) % list.length];
 const leaveRound = () => { if (round) setMode('free'); };
-const changeSpot = (by) => { if (!midRound()) { settings.spot = cycle(SPOT_KEYS, settings.spot, by); leaveRound(); reposition(); } };
+const changeSpot = (by) => { if (!midRound()) { settings.spot = cycle(SPOT_KEYS, settings.spot, by); leaveRound(); if (skate) setMode('free'); reposition(); } };
 const exportCsv = () => { const a = document.createElement('a'); a.href = '/api/shots.csv'; a.download = ''; a.click(); };
 const midRound = () => round && round.state !== 'over'; // no changing the goalie halfway through a scored round
 const applySound = () => { setVolume(settings.muted ? 0 : settings.volume); $('sound').textContent = settings.muted ? 'Sound off' : settings.volume < 1 ? `Sound ${Math.round(settings.volume * 100)}%` : 'Sound on'; };
@@ -748,6 +756,7 @@ const actions = {
   players: () => { if (!midRound()) players.open(); },
   next: () => nextShooter(), practise,
   free: () => startGame('free'), timed: () => startGame('timed'), shootout: () => startGame('shootout'), rush: () => startGame('rush'),
+  skate: () => startGame('skate'),
   oneTimer: () => startGame('oneTimer'), rebound: () => startGame('rebound'),
   target: () => startGame('target'), corners: () => startGame('corners'), ladder: () => startGame('ladder'), quick: () => startGame('quick'),
   match: () => { if (!midRound()) openMatchup(); }, plan: () => { if (!midRound()) openPlanner(); }, setup: () => window.open('/setup.html', 'setup'),
@@ -758,13 +767,14 @@ const actions = {
   hand: () => { if (!midRound()) setHand(cycle(Object.keys(HANDS_MODE), settings.hand)); },
   adaptive: () => setAdaptive(!settings.adaptive),
   saveReplay: () => setSaveReplay(!settings.saveReplay),
-  replayLast: () => { if (!replay && lastFinished && !paused() && !show) startReplay(lastFinished, false); else if (!lastFinished) notice('Take a shot first to replay it'); },
+  replayLast: () => { if (timing()) notice('No replays while the clock is running'); else if (!replay && lastFinished && !paused() && !show) startReplay(lastFinished, false); else if (!lastFinished) notice('Take a shot first to replay it'); },
   side: () => { // before a rush or one-timer sets off, it changes that one too
     setSide(cycle(Object.keys(WINGS), settings.side));
   },
   spot: () => changeSpot(1), spotBack: () => changeSpot(-1),
   go: () => { // get on with it: skip the replay, start early, call another corner, or play again
     if (replay) endReplay();
+    else if (skate) skate.next();
     else if (round?.state === 'over') again();
     else if (trip && round.state === 'countdown') round.left = Math.min(round.left, 1);
     else if (match?.calling && round.state === 'running' && !live) { match.callNext(); round.target = match.zone; }
@@ -780,8 +790,10 @@ const actions = {
     cleared = { player, shots: mine() }; shots = shots.filter((q) => q.player !== player); drawStats(); showResult('Ready', '', null); notice('Session stats cleared. Press R again to undo', false, 6000);
   },
 };
-const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', 9: 'oneTimer', 0: 'rebound', q: 'corners', z: 'ladder', u: 'hand', i: 'adaptive', y: 'replayLast', c: 'setup', b: 'picture', v: 'avatar', l: 'align', w: 'session', h: 'report', g: 'level', s: 'spot', d: 'side', a: 'spotBack', ' ': 'go', f: 'full', o: 'monitor', e: 'export', r: 'reset', t: 'practise', p: 'players', n: 'next', m: 'mute', k: 'announcer', '-': 'quieter', '=': 'louder', '+': 'louder' };
+const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', 9: 'oneTimer', 0: 'rebound', x: 'skate', q: 'corners', z: 'ladder', u: 'hand', i: 'adaptive', y: 'replayLast', c: 'setup', b: 'picture', v: 'avatar', l: 'align', w: 'session', h: 'report', g: 'level', s: 'spot', d: 'side', a: 'spotBack', ' ': 'go', f: 'full', o: 'monitor', e: 'export', r: 'reset', t: 'practise', p: 'players', n: 'next', m: 'mute', k: 'announcer', '-': 'quieter', '=': 'louder', '+': 'louder' };
 const ALWAYS = ['mute', 'louder', 'quieter', 'full'];
+const ARROWS = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, 1], arrowdown: [0, -1] }; // in free skate: [right, forward]
+addEventListener('keyup', (e) => pushing.delete(e.key.toLowerCase())); addEventListener('blur', () => pushing.clear());
 addEventListener('keydown', (e) => { const wasSilent = !audioRunning(); unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (finding) { if (e.key === 'Escape' || command(e)) { e.preventDefault(); finding = null; } return; }
   const skipKey = e.key === ' ' || e.key === 'Escape' || e.key === 'Enter';
@@ -799,19 +811,20 @@ addEventListener('keydown', (e) => { const wasSilent = !audioRunning(); unlock()
   if (id === 'start') { const b = $(id).querySelector(`[data-id="${keys[key]}"]`); if (b && key !== ' ') { e.preventDefault(); return b.click(); } }
   if (id) { if (key === 'escape' || (key === PANELS[id] && !typing)) closePanel(id); return; }
   if (key === 'escape') return openGo();
+  if (skate && ARROWS[key]) { e.preventDefault(); return void pushing.add(key); }
   const a = keys[key]; if (a) { e.preventDefault(); actions[a](); } });
 /** A press on the presentation clicker. */
 function clicker(cmd) {
   localStorage.setItem('snapshot.clicker', 'yes');
   const id = openPanel(); $('stage').classList.remove('menu'); if (show && !id) return leaveIntro();
   if (id) return cmd === 'menu' ? closePanel(id) : id === 'go' ? steerGroups($(id), cmd) : steer($(id), cmd);
-  if (cmd !== 'next') openGo(); else if (round || replay) actions.go(); else nextShooter();
+  if (cmd !== 'next') openGo(); else if (round || replay || skate) actions.go(); else nextShooter();
 }
 function again() { if (match) startMatch(match.game, match.people.map((p) => p.id), true); else if (mode === 'plan') openPlanner(); else setMode(mode, round?.practice ? { practice: round.practice } : {}); }
 
 // ---- The menu: [action, name] in groups. An action's key comes from `keys`. STAYS: leave the menu open afterwards.
 const MENU = {
-  Play: [['free', 'Free shoot'], ['timed', '60 seconds'], ['shootout', 'Shootout'], ['rush', 'Rush'], ['oneTimer', 'One-timer'], ['rebound', 'Rebounds'], ['side', () => `Wing: ${WINGS[settings.side]}`], ['match', 'Match']],
+  Play: [['free', 'Free shoot'], ['skate', 'Free skate'], ['timed', '60 seconds'], ['shootout', 'Shootout'], ['rush', 'Rush'], ['oneTimer', 'One-timer'], ['rebound', 'Rebounds'], ['side', () => `Wing: ${WINGS[settings.side]}`], ['match', 'Match']],
   Practice: [['target', 'Targets'], ['corners', '4 Corners'], ['ladder', 'Shrinking target'], ['quick', 'Quick release'], ['plan', 'Weekly plan'], ['report', 'My shots']],
   Player: [['session', 'Who\'s shooting'], ['next', 'Next player'], ['players', 'Players and records'], ['avatar', 'Avatar'], ['spot', () => `From: ${SPOTS[settings.spot].label}`], ['level', () => `Goalie: ${level().label}`], ['hand', () => `Catches: ${HANDS_MODE[settings.hand]}`], ['adaptive', () => `Adaptive goalie: ${settings.adaptive ? 'on' : 'off'}`]],
   Settings: [['replayLast', 'Replay last shot'], ['saveReplay', () => `Save replays: ${settings.saveReplay ? 'on' : 'off'}`], ['align', 'Line up picture'], ['mute', () => $('sound').textContent], ['announcer', () => `Announcer: ${announcerName()}`], ['picture', 'Picture'], ['full', 'Full screen'], ['monitor', 'TV monitor'], ['setup', 'Cameras and setup'], ['export', 'Export shots'], ['reset', () => (canRestore() ? 'Undo clearing stats' : 'Clear session stats')]],
@@ -917,7 +930,7 @@ function clearWay() {
 const byId = (id) => players.list.find((p) => p.id === id);
 const free = () => { if (midRound()) { notice('End the game first', true); return false; } clearWay(); return true; };
 const managed = {
-  play({ mode: m }) { if (m !== 'free' && !Object.hasOwn(DRILLS, m)) return; clearWay(); setMode(m); },
+  play({ mode: m }) { if (m !== 'free' && m !== 'skate' && !Object.hasOwn(DRILLS, m)) return; clearWay(); setMode(m); },
   async plan() { clearWay(); setMode('free'); await openPlanner(); if (plan) $('startplan').click(); },
   match({ game: g, ids }) { if (!Object.hasOwn(GAMES, g) || !Array.isArray(ids)) return; clearWay(); game = g; lineup = [...new Set(ids)].filter(byId); startMatch(g, lineup); },
   go() { if (show && !openPanel()) leaveIntro(); else actions.go(); },
@@ -939,7 +952,8 @@ const managed = {
     if (byId(id)) { goalies[id] = g; store('goalies', goalies); }
   },
   async remove({ id }) { const p = byId(id); if (!p || !free()) return; players.arming = p.id; await players.remove(p); if (!byId(id)) notice(`${p.name} deleted`); },
-  spot({ spot }) { if (!Object.hasOwn(SPOTS, spot) || !free()) return; settings.spot = spot; leaveRound(); reposition(); },
+  spot({ spot }) { if (!Object.hasOwn(SPOTS, spot) || !free()) return; settings.spot = spot; leaveRound(); if (skate) setMode('free'); reposition(); },
+  skate({ x, z }) { if (skate && Number.isFinite(x) && Number.isFinite(z) && !paused()) skate.go(x, z); },
   side({ side }) { if (Object.hasOwn(WINGS, side)) setSide(side); },
   hand({ hand }) { if (Object.hasOwn(HANDS_MODE, hand) && !midRound()) setHand(hand); },
   adaptive({ on }) { if (typeof on === 'boolean') setAdaptive(on); },
@@ -966,13 +980,13 @@ function onAir() {
   const p = players.current;
   return {
     player: { id: p?.id ?? null, name: p?.name ?? 'Guest', number: p ? lookOf(p).number : null, picture: p?.picture || PHOTO, level: level().label, where: $('where').textContent },
-    mode, modeLabel: match ? GAMES[match.game].label : MODES[mode], source: input, replay: !!replay, intro: !!show,
+    skate: skate && [skate.x, skate.z].map((v) => +v.toFixed(1)), mode, modeLabel: match ? GAMES[match.game].label : MODES[mode], source: input, replay: !!replay, intro: !!show,
     round: roundOf(round, mode, { timed: ROUND, planShots: PLAN_SHOTS }), match: matchOf(match, match && GAMES[match.game].label),
     last: lastShot, session: sessionOf(mine()), career: careerOf(p, (m) => players.best(p, m)), leaderboard: leaderboardOf(shots, players.list, lookOf),
     net: { halfW: NET.halfW, h: NET.h }, catchSide: stance?.catchSide ?? 1, reading: stance?.reading?.text ?? null,
     control: controlOf({
       list: players.list, waiting: players.waiting, recent: store('lately') || [], here: today.get().map((g) => g.id), goalieOf, lookOf, current: p?.id ?? null, goalie: goalieOf(p),
-      spot: settings.spot, side: settings.side, hand: settings.hand, adaptive: settings.adaptive, saveReplay: settings.saveReplay, canReplay: !!lastFinished && !replay,
+      spot: skate ? null : settings.spot, side: settings.side, hand: settings.hand, adaptive: settings.adaptive, saveReplay: settings.saveReplay, canReplay: !!lastFinished && !replay && !timing(),
       busy: !!midRound(), panel: openPanel() ?? null, launch: !!show?.isLaunch, calling: !!match?.calling, practise: round?.state === 'over' && round.next ? practiceName() : null, restore: canRestore(),
       muted: settings.muted, volume: settings.volume, voice: settings.announcer, voices: announcer.VOICES, picture: settings.picture, align: $('align').hidden ? null : { corner, big, say: $('alsay').textContent }, finding: finding ? $('finding').textContent : null, question: players.question ?? null, said,
     }),
@@ -1005,11 +1019,20 @@ if (fit && !fits(fit, innerWidth, innerHeight)) notice('Press F for full screen,
 
 // ---- The controls, along the bottom until the first few shots have been taken
 function drawHint() {
-  const on = !round && !show && !openPanel() && !live && shots.length < 3; $('hint').classList.toggle('on', on); if (!on) return;
-  const clicker = input === 'camera' || localStorage.getItem('snapshot.clicker'), text = `${input === 'mouse' ? 'Hold the mouse button, aim and let go to shoot \u2022 ' : ''}${clicker ? 'Next \u25B6 new shooter \u2022 \u25C0 Back menu' : 'N new shooter \u2022 Esc menu'}`;
+  const on = (skate ? !skate.moved : shots.length < 3) && !round && !show && !openPanel() && !live; $('hint').classList.toggle('on', on); if (!on) return;
+  const clicker = input === 'camera' || localStorage.getItem('snapshot.clicker'), text = skate ? `${clicker ? 'Next \u25B6 skate to another spot \u2022 ' : ''}Arrow keys or the map to skate \u2022 ${input === 'mouse' ? 'Hold the mouse button, aim and let go to shoot' : 'shoot whenever you like'}` : `${input === 'mouse' ? 'Hold the mouse button, aim and let go to shoot \u2022 ' : ''}${clicker ? 'Next \u25B6 new shooter \u2022 \u25C0 Back menu' : 'N new shooter \u2022 Esc menu'}`;
   if ($('hint').textContent !== text) $('hint').textContent = text;
 }
 setInterval(drawHint, 200);
+
+/** Free skate: moves you, and the rink with you. A shot is seen through first, unless you're off again once it's decided. */
+function tickSkate(dt) {
+  const push = [0, 0]; for (const k of pushing) { push[0] += ARROWS[k][0]; push[1] += ARROWS[k][1]; }
+  if (live && !((push[0] || push[1] || skate.goal) && live.done && live.t > live.outcome.t + 0.7)) return;
+  if (live) { live = null; newStance(); easeFrom = shownPose; easeT = 0; }
+  skate.tick(dt, push, level().lag); spotLayout = skate.place(venue);
+  skate.stride = skate.moving ? (skate.stride || 0) - dt : 0; if (skate.stride < 0) { skate.stride = 0.4; play('stride', { gain: 0.7 }); }
+}
 
 // ---- Main loop
 let last = performance.now();
@@ -1028,14 +1051,13 @@ renderer.setAnimationLoop((now) => {
     const s = live; s.t += dt;
     if (!s.done && s.t >= s.outcome.t) finish(s);
     if (s.done) { movePuck(s, dt); s.path.push({ t: s.t, trip: trip?.t || 0, at: puckOnRink(s) }); }
-    if (!trip && mode === 'free' && settings.saveReplay && s.done && !s.replayed && isBigSave(s.outcome, s.plan) && s.t > s.outcome.t + 1.45) {
-      s.replayed = true; startReplay({ shot: s, from: 0, run: null, stance: { ...stance } }, true);
-    } else if (!trip && !round?.rebound && s.t > s.outcome.t + 2.2) {
+    if (!trip && !round?.rebound && s.t > s.outcome.t + 2.2) {
       live = null;
       if (round && round.state !== 'over') { round.target = null; if (round.drill === 'quick') nextSignal(); else if (match) nextTurn(); }
       newStance(); easeFrom = shownPose; easeT = 0;
     }
   }
+  if (skate && !replay && !paused()) tickSkate(dt);
   if (!live && !replay && !paused()) {
     const was = guard.bite?.began; if (handling) guard.see(now / 1000, ...handling); guard.tick(now / 1000, level(), plainLayout(), kneels());
     if (guard.bite?.began && !was && guard.bite.kind === 'side') play('stop', { gain: 0.5 }); // his skates dig in
@@ -1086,9 +1108,10 @@ renderer.setAnimationLoop((now) => {
     skater.rotation.y = Math.sin(now / 1400) * 0.04;
   }
   $('stage').classList.toggle('clear', !!trip && round.state === 'running' && !live && !trip.missed); // nothing in front of the net while you look for a hole
-  const spotLabel = trip ? (trip.run.kind === 'oneTimer' ? 'One-timer' : RUSHES[round.kind]) : SPOTS[settings.spot].label;
+  const spotLabel = trip ? (trip.run.kind === 'oneTimer' ? 'One-timer' : RUSHES[round.kind]) : skate ? 'Free skate' : SPOTS[settings.spot].label;
   $('where').textContent = `${spotLabel}, ${Math.round(place.dist / FT)} ft${stance?.reading ? ` • ${stance.reading.text}` : ''}`;
   goalie.update(pose, place.goalieX, place.goalieZ, now / 1000, puck.visible ? puck.position : onStick());
+  $('rinkmap').hidden = !skate; if (skate) rinkMap.show([skate.x, skate.z], skate.goal);
   $('hands').hidden = !handling; if (handling) { $('hands').firstElementChild.style.left = `${50 + (handling[0] - venue.puckX) / HANDS[0] * 50}%`; $('hands').firstElementChild.style.top = `${50 + (handling[1] - venue.puckToTarp) / HANDS[1] * 50}%`; }
   lamp = Math.max(0, lamp - dt / 3); rink.setLamp(lamp > 0 ? Math.min(1, lamp * 3) * (0.6 + 0.4 * Math.sin(now / 60)) : 0);
   const s = live, fast = s && !replay && (s.done ? s.vel?.length() > 6 : true);

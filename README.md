@@ -41,6 +41,10 @@ You always shoot from the same pad. The picture turns and moves so the net is wh
 
 Free shoot, 60 seconds and targets use the chosen spot.
 
+- **Free skate (`X`):** shoot from anywhere in the attacking end, out to centre ice. Skate with the arrow keys (up is toward the net), or
+  click or drag on the rink map, on the game or on the monitor's **Manage** panel. `Space` or the clicker's Next takes you round the usual spots.
+  You always face the net and the goalie follows you. The nearest you can get is 18 ft, because the tarp is 15 ft away. There's no score; your shots are saved.
+
 - **Targets (`5`):** ten shots, each at a ring on the net. A hit is 100 points, plus 50 if it also goes in. Rings show up more often
   where you score least.
 
@@ -53,7 +57,8 @@ The two skating modes give you five attempts each:
 Put a puck on the pad during the countdown, watch the goalie, and shoot once at any moment. He starts well out and backs in,
 follows your sideways moves a little late, and opens his legs when he pushes across. An attempt ends about 19 ft
 from the net, because the tarp itself is 15 ft away. Goals are shown again in slow motion; `Space` or a click skips the replay.
-Shots during a replay aren't counted.
+Shots during a replay aren't counted. Free shoot and the timed rounds (60 seconds, quick release) never stop for a replay by themselves;
+`Y` replays the last shot, except while a timed round is running.
 
 - **Quick release (`6`):** ten shots. The edge of the picture is red; when it turns green and beeps, shoot. The faster the puck leaves
   your stick the more points, if it is on net, plus 50 for a goal. Shooting before 0.1 s counts as too soon and after 4 s as too slow. The time is
@@ -272,6 +277,7 @@ press **set it from this picture** (also with the filter off). The fit is kept i
 
 | Path | Purpose |
 |---|---|
+| `game/skate.js`, `icemap.js` | Free skate: moving round the ice, and the map |
 | `game/sim.js` | Physics, goalie, scoring |
 | `game/guard.js` | How the goalie follows the puck on your stick, and when he falls for a deke |
 | `game/goalie.js`, `rig.js`, `assets/` | The goalie: animation, skeleton, models |

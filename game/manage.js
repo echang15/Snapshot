@@ -4,12 +4,13 @@ import { SPOTS, WINGS, HANDS_MODE, PRESETS, DIALS, dialsOf, goalieId, levelFor }
 import { FACES, SKINS, VISORS } from './profile.js';
 import { GAMES } from './match.js';
 import { MODES } from './onair.js';
+import { iceMap } from './icemap.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, set = {}, ...kids) => { const { on = {}, data = {}, ...rest } = set, e = Object.assign(document.createElement(tag), rest); Object.assign(e.dataset, data); for (const k in on) e.addEventListener(k, on[k]); e.append(...kids.filter((k) => k !== null && k !== undefined)); return e; };
 const TABS = { play: 'Play', players: 'Players', setup: 'Setup' };
 const ABOUT = {
-  free: 'No clock', timed: 'Score all you can', shootout: 'Five tries, one on one', rush: 'Five tries down the wing',
+  free: 'No clock', skate: 'Shoot from anywhere', timed: 'Score all you can', shootout: 'Five tries, one on one', rush: 'Five tries down the wing',
   oneTimer: 'Five cross-ice passes', rebound: 'Five shots + quick follow-ups',
   target: 'Ten shots at the rings', corners: 'Hit all 4 corners in fewest shots', ladder: 'Ring shrinks 12% per hit',
   quick: 'Shoot on green', plan: '25 shots at weak spots',
@@ -20,6 +21,8 @@ const PICTURE = [['brightness', 'Brightness', 40, 250], ['contrast', 'Contrast',
 export function manager(send) {
   const box = $('manage'), opener = $('managebutton');
   let s = null, tab = 'play', chosen = null, game = 'duel', lineup = [], sure = null, sureTimer, drawn = '', held = false, seq = null, toast = null, toastTimer, cameras = null, cameraNote = '';
+
+  let skatedAt = 0; const map = iceMap((x, z) => { const now = performance.now(); if (now - skatedAt > 80) { skatedAt = now; send('skate', { x, z }); } });
 
   // ---- Parts
   const button = (key, text, run, { on, cls = '', off = false } = {}) => { const b = el('button', { type: 'button', className: cls, disabled: off, data: { key }, on: { click: run } }, ...[text].flat()); if (on !== undefined) b.setAttribute('aria-pressed', on); return b; };
@@ -47,6 +50,7 @@ export function manager(send) {
         c.practise ? button('practise', c.practise, () => send('practise')) : null,
         c.busy ? careful('end', 'End game', 'Really end it?', () => send('end')) : button('next', 'Next shooter', () => send('next'))),
       title('Start a game'), el('div', { className: 'games' }, ...Object.entries(MODES).filter(([m]) => m !== 'match').map(([m, text]) => start(m, text))),
+      ...(s.mode === 'skate' ? [title('Skate to'), el('p', { textContent: 'Click anywhere on the ice.' }), map.el] : []),
       title('Shoot from'), pick('spot', Object.fromEntries(Object.entries(SPOTS).map(([k, v]) => [k, v.label])), c.spot, (spot) => send('spot', { spot }), c.busy),
       title('Goalie catches'), pick('hand', HANDS_MODE, c.hand ?? 'regular', (hand) => send('hand', { hand }), c.busy),
       title('Goalie behaviour & replays'), row(
@@ -139,7 +143,7 @@ export function manager(send) {
 
   function toggle(open = box.hidden) { box.hidden = !open; opener.setAttribute('aria-expanded', open); sure = null; if (open) { draw(true); if (tab === 'setup') look(); box.querySelector('nav button').focus(); } else opener.focus(); }
   function update(state) {
-    s = state; const say = s?.control?.said;
+    s = state; if (s?.skate) map.show(s.skate); const say = s?.control?.said;
     if (say && say.seq !== seq) { if (seq !== null) { toast = say; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast = null; draw(); }, 4000); } seq = say.seq; }
     draw();
   }

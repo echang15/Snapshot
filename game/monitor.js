@@ -36,7 +36,7 @@ function drawShooter(p) {
 
 function drawRound(s) {
   const r = s.round, m = s.match, sess = s.session;
-  $('roundtitle').textContent = m ? m.label : r ? 'This round' : 'Free shoot';
+  $('roundtitle').textContent = m ? m.label : r ? 'This round' : s.modeLabel || 'Free shoot';
   $('step').textContent = r?.step || (m?.sudden ? 'Sudden death' : '');
   $('count').hidden = !(r?.state === 'countdown' && !m);
   if (!$('count').hidden) { const b = $('count').querySelector('b'); if (b.textContent !== String(r.count)) { b.textContent = r.count; replay(b, 'go'); } }

@@ -26,13 +26,14 @@ CREATE INDEX IF NOT EXISTS rounds_by_player ON rounds(player_id, source);
 """
 # Mouse and demo shots are kept apart from real ones, so they can never set a real record.
 SOURCES = {"camera", "mouse", "synthetic", "replay"}
-MODES, RESULTS = {"free", "timed", "shootout", "rush", "target", "quick", "plan", "match"}, {"goal", "save", "post", "miss"}
+MODES, RESULTS = {"free", "timed", "shootout", "rush", "target", "quick", "plan", "match",
+                  "oneTimer", "rebound", "corners", "ladder", "skate"}, {"goal", "save", "post", "miss"}
 GAMES = {"duel", "horse"}  # head-to-head games, see game/match.js
 VISORS = {"clear", "smoke", "gold", "none"}  # avatars, see game/profile.js
 SCORED = ("timed", "shootout", "rush", "target", "quick")  # modes that end with a score; free shoot counts goal streaks
 # A preset, or custom-<size>-<reactions>-<quickness>-<positioning>-<skating speed>, then -<patience> if it differs from positioning. See DIALS in game/sim.js.
 GOALIE = re.compile(r"beginner|kids|youth|junior|college|pro|custom-(\d{2,3})(-([1-9]|10)){3}-(\d{2,3})(-([1-9]|10))?")
-SPOTS = {"front", "frontDown", "slot", "highSlot", "leftCircle", "rightCircle", "leftPoint", "rightPoint", "rush"}
+SPOTS = {"front", "frontDown", "slot", "highSlot", "leftCircle", "rightCircle", "leftPoint", "rightPoint", "rush", "oneTimer", "skate"}
 # Early versions stored only a distance, always straight out from the net.
 OLD_SPOTS = "CASE distance WHEN 25 THEN 'slot' WHEN 35 THEN 'highSlot' ELSE 'front' END"
 

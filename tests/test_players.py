@@ -29,6 +29,14 @@ def test_records_belong_to_each_player(store):
     assert (ben["name"], ben["hardest"]) == ("Ben", 44)
 
 
+def test_every_game_can_be_saved(store):
+    p = store.add("Ann")
+    for mode, spot in (("oneTimer", "oneTimer"), ("rebound", "front"), ("corners", "front"), ("ladder", "slot"), ("skate", "skate")):
+        shoot(store, p, "goal", mode=mode, spot=spot)
+        store.add_round(p, {**SETUP, "mode": mode, "spot": spot, "score": 1, "goals": 1, "shots": 1})
+    assert store.player(p, "camera")["shots"] == 5
+
+
 def test_free_shoot_best_is_the_longest_goal_streak(store):
     p = store.add("Ann")
     for r in ["goal", "goal", "save", "goal", "goal", "goal", "post", "goal"]:

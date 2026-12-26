@@ -20,4 +20,5 @@
 #manage fieldset { border: 0; } #manage .slider { display: grid; grid-template-columns: 230px 1fr 86px; align-items: center; gap: 16px; padding: 3px 0; } #manage .slider input { width: 100%; height: 28px; accent-color: var(--gold); } #manage .slider output { text-align: right; font-weight: 700; }
 #manage .camera { display: flex; gap: 16px; } #manage .camera b { min-width: 200px; color: var(--ink); }
 #manage .ask { margin-top: 16px; padding: 18px 22px 8px; background: #0c5230; border: 3px solid var(--gold); } #manage .ask p { color: var(--ink); font-size: 30px; font-weight: 700; }
+#manage .icemap { width: 380px; margin: 6px 0 14px; cursor: crosshair; touch-action: none; } #manage .icemap svg { display: block; width: 100%; height: 100%; pointer-events: none; }
 #said { min-height: 34px; margin: 0 !important; font-weight: 700; color: var(--goal) !important; } #said.bad { color: #ff9c94 !important; }
