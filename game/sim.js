@@ -117,14 +117,18 @@ export function toRink(p, x, z) {
 
 // ---- Skating in on the goalie
 export const RUSHES = { shootout: 'Shootout', rush: 'Rush' };
+/** Which wing a rush comes down, as the shooter sees it. */
+export const WINGS = { random: 'random', left: 'left', right: 'right', alternate: 'alternating' };
+/** The wing for an attempt, counted from 1: 'left', 'right', or null to leave it to chance. Alternating starts on the left. */
+export const sideFor = (choice, attempt) => (choice === 'alternate' ? (attempt % 2 ? 'left' : 'right') : choice === 'random' ? null : choice);
 const CLOSEST = 19 * FT; // the tarp is 15 ft away, so he can't be nearer than that
 
 /**
  * One trip down the ice. at(t) gives the layout t seconds in; it ends when you run out of room.
  * Shootout: from centre ice, weaving. Rush: over the blue line on one wing, cutting in.
  */
-export function makeRush(kind, venue, level, rng = Math.random) {
-  const s = rng() < 0.5 ? -1 : 1, w = 0.75 + rng() * 0.5;
+export function makeRush(kind, venue, level, rng = Math.random, side = null) {
+  const toss = rng() < 0.5 ? -1 : 1, s = side ? (side === 'left' ? -1 : 1) : toss, w = 0.75 + rng() * 0.5;
   const way = (kind === 'shootout'
     ? [[89, 0], [66, s * 7 * w], [42, -s * 8 * w], [16, s * 3 * w]]
     : [[84, s * 27], [64, s * 25], [42, s * 17 * w], [16, rng() < 0.5 ? s * 9 : -s * 5]]).map(([o, x]) => [o * FT, x * FT]);
@@ -149,7 +153,7 @@ export function makeRush(kind, venue, level, rng = Math.random) {
     return place;
   };
   let end = 0; while (Math.hypot(...me(end)) > CLOSEST) end += 0.01;
-  return { kind, at, end };
+  return { kind, at, end, side: s < 0 ? 'left' : 'right' };
 }
 
 /**

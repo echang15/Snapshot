@@ -21,12 +21,12 @@ Press `Esc` for the menu, or move the mouse to the top edge for the things you c
 
 | Group | Keys |
 |---|---|
-| Play | `1` free shoot, `2` 60 seconds, `3` shootout, `4` rush, `7` match |
-| Practice | `5` targets, `6` quick release, `8` weekly plan, `H` my shots |
-| Player | `W` who's shooting, `N` next player, `P` players and records, `V` avatar, `S`/`A` next/previous shooting spot, `G` difficulty |
-| Settings | `L` line up the picture, `M` mute, `-`/`+` volume, `K` announcer, `B` picture, `F` full screen, `O` TV monitor, `C` cameras and setup, `E` export every shot as CSV, `R` clear this session's stats |
+| Play | `1` free shoot, `2` 60 seconds, `3` shootout, `4` rush, `D` which side rushes come from, `7` match |
+| Practice | `T` practise the corner the last round suggests, `5` targets, `6` quick release, `8` weekly plan, `H` my shots |
+| Player | `W` who's shooting, `N` next shooter, `P` players and records, `V` avatar, `S`/`A` next/previous shooting spot, `G` difficulty |
+| Settings | `L` line up the picture, `M` mute, `-`/`+` volume, `K` announcer, `B` picture, `F` full screen, `O` TV monitor, `C` cameras and setup, `E` export every shot as CSV, `R` clear this session's stats (again to undo) |
 
-`Space` gets on with it: starts a rush early, skips a replay or plays again.
+`Space` gets on with it: starts a rush early, skips a replay or plays again. During a round the number keys ask for a second press before leaving it.
 
 ## Shooting spots and modes
 
@@ -48,6 +48,7 @@ The two skating modes give you five attempts each:
 
 - **Shootout (`3`):** you start at centre ice and weave in.
 - **Rush (`4`):** you come down one wing at full speed and either cut across the front or stay wide.
+  `D`, or **Rush from** in the menu, chooses the wing: random, left, right or alternating (left first). It also works during the countdown.
 
 Put a puck on the pad during the countdown, watch the goalie, and shoot once at any moment. He starts well out and backs in,
 follows your sideways moves a little late, and opens his legs when he pushes across. An attempt ends about 19 ft
@@ -90,6 +91,11 @@ and reads the final score of the games you play alone. `K` changes his voice or 
 It downloads about 350 MB and takes about 550 MB in `data/voice/`. It is a computer voice (Kokoro) that runs on this computer, so names are never sent anywhere. Without it, the browser's
 plainer built-in voice is used. If he says a name wrong, spell it as it sounds in `data/voice/names.json`, such as `{"Nguyen": "Win"}`, and reload the page.
 
+## After a round
+
+Besides the score you see one thing to take from it, such as the corner you missed most. `T`, the button or the menu gives you ten shots at that corner.
+That is practice: the shots are saved, but it can't set a targets record. A new hardest shot or goal streak gets its own banner and announcement while you play.
+
 ## Practice plan
 
 Press `8` for this week's 25 shots: ten at each of your two weakest corners, then five rushes. The plan stays the same until Monday, and
@@ -102,7 +108,7 @@ Plug it in and click the game window once.
 
 | Button | While playing | With a menu open |
 |---|---|---|
-| Next | Get on with it: start early, skip a replay, play again, change the corner | Move the highlight |
+| Next | Get on with it: start early, skip a replay, play again, change the corner. In free shoot: the next shooter | Move the highlight |
 | Back | Open the menu | Choose |
 | Black screen, or Play | Open the menu | Close it |
 
@@ -147,13 +153,22 @@ where this session's shots went) and their career numbers and personal bests. A 
 Press `O` in the game, or open `http://localhost:8000/monitor.html` in another window on the same computer. Drag it to the monitor and click it (or press `F`) for full screen.
 It follows the game while the game's window is open and in view; when the game closes it shows the logo until it comes back.
 
+**Manage** in its top corner (or `M`) runs the game from there, so someone at the computer can look after it while others shoot:
+
+- **Play:** start, pause, skip ahead in or end any game, set up a match, hand over to the next shooter, and choose the shooting spot and the side rushes come from.
+- **Players:** pick who's shooting, add someone new or from the roster, rename or delete them, and change their goalie and avatar.
+- **Setup:** turn the cameras on or off and see whether they're calibrated, line up the picture, adjust picture and sound, clear session stats, export shots, and open the full setup.
+
+Anything that ends a game or deletes something takes a second press. The game's window has to stay open and in view, and full screen for lining up the picture. Only pages on this computer can do this.
+
 ## Players and records
 
-When you start Snapshot it asks who's shooting: pick someone from the team's roster, or create a player of your own. `W` brings that screen back.
+When you start Snapshot it asks who's shooting: pick someone from the team's roster, or create a player of your own. `W` brings that screen back. The latest players come first,
+and once you've picked, a quick start offers free shoot, 60 seconds or a match. Shooting closes it and counts as free shoot. The full intro plays once per window; after that only the title.
 Roster players use their picture and number in the game and the match intro. To load or refresh the roster, put pictures named like `jane-doe.png` in a folder and run
 `python -m snapshot roster <folder>`. It takes everyone active on deknightshockey.com, plus anyone you have a picture of, and keeps them in `data/roster/`, which isn't committed.
 
-Press `P` to add players and see everyone's records, and `N` to hand over between turns. Each player has:
+Press `P` to add players and see everyone's records, and `N` or the clicker's Next to hand over between turns. It goes round everyone who has shot in the last 45 minutes, in order; with nobody else it asks who's next. Each player has:
 
 - **Hardest shot:** any shot with a measured speed, including misses.
 - **Free shoot best:** the longest run of goals in a row.
@@ -267,10 +282,12 @@ press **set it from this picture** (also with the filter off). The fit is kept i
 | `game/calls.js`, `announcer.js`, `snapshot/voice.py`, `speak.py` | The announcer: what he says, when, and his voice |
 | `game/clicker.js` | Presentation clicker |
 | `game/onair.js`, `monitor.html`, `monitor.js`, `monitor.css` | The TV monitor: what the game sends it, and how it is drawn |
+| `game/manage.js`, `manage.css` | The monitor's Manage panel. What it asks for is done by `managed` in `main.js` |
 | `game/setup.html`, `setup.js`, `snapshot/bench.py` | The setup screen, and the server's side of it |
 | `game/moves.js` | The goalie's reactions and habits, which never affect scoring |
 | `game/replay.js` | Slow-motion replays and their cameras |
 | `game/feedback.js`, `report.js` | Strong and weak spots, targets; the My shots screen |
+| `game/turns.js` | Whose turn it is, and who played lately |
 | `game/motion.js`, `tools/build_motion.py` | Recorded human movement for the goalie. The data used in this project was obtained from mocap.cs.cmu.edu; the database was created with funding from NSF EIA-0196217 |
 | `game/audio.js`, `tools/build_sounds.py` | Sounds, and how they were made from public-domain recordings (BigSoundBank, CC0, and Wikimedia Commons) |
 | `tools/build_fans.py` | Builds the detailed fans in the front rows from public-domain MakeHuman models |

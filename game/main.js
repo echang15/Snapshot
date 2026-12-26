@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FT, MPH, G, NET, PUCK, PRESETS, DIALS, SPOTS, RUSHES, spotPlace, makeRush, toRoom, toRink, makeShot, guarded, setStance, planSave, poseAt, resolveShot, settleTime, points, levelFor, dialsOf, goalieId, saveRate } from './sim.js';
+import { FT, MPH, G, NET, PUCK, PRESETS, DIALS, SPOTS, RUSHES, WINGS, sideFor, spotPlace, makeRush, toRoom, toRink, makeShot, guarded, setStance, planSave, poseAt, resolveShot, settleTime, points, levelFor, dialsOf, goalieId, saveRate } from './sim.js';
 import { buildRink, bounce } from './rink.js';
 import { Broadcast } from './post.js';
 import { Effects } from './effects.js';
@@ -11,19 +11,20 @@ import { Players, PHOTO } from './players.js';
 import { Replay } from './replay.js';
 import { Report } from './report.js';
 import { reaction, react, Habits } from './moves.js';
-import { ZONES, TARGET, summarize, nextTarget, judge, describe, releasePoints } from './feedback.js';
+import { ZONES, TARGET, summarize, nextTarget, judge, describe, releasePoints, takeaway } from './feedback.js';
 import { Match, GAMES } from './match.js';
 import { Wardrobe } from './avatar.js';
 import { Intro, Fitting, LaunchIntro } from './intro.js';
 import { lay, fits, plain } from './screen.js';
 import * as announcer from './announcer.js';
-import { welcome, score, snap, finalScore } from './calls.js';
+import { welcome, score, snap, finalScore, personalBest } from './calls.js';
+import { joined, upNext, lately, byRecent } from './turns.js';
 import { Guard, withGuard } from './guard.js';
 import { ShowLights } from './lights.js';
 import { lookOf, FACES, SKINS, VISORS } from './profile.js';
 import { makePlan, progress, PLAN_SHOTS } from './plans.js';
 import { arrows, command, steer, steerGroups } from './clicker.js';
-import { MODES, roundOf, sessionOf, careerOf, matchOf } from './onair.js';
+import { MODES, roundOf, sessionOf, careerOf, matchOf, controlOf } from './onair.js';
 
 const $ = (id) => document.getElementById(id);
 const venue = await fetch('/api/venue').then((r) => r.json());
@@ -33,7 +34,7 @@ const GET_SET = 6; // shootout and rush: seconds to line up the next puck
 const DRILLS = { timed: { drill: 'timed' }, shootout: { drill: 'skate', kind: 'shootout', of: 5 }, rush: { drill: 'skate', kind: 'rush', of: 5 }, target: { drill: 'aim', of: TARGET.shots }, quick: { drill: 'quick', of: 10 } };
 const TOO_SOON = 0.1, TOO_SLOW = 4; // quick release: seconds after the signal
 const store = (k, v) => { try { return v === undefined ? JSON.parse(localStorage.getItem('snapshot.' + k)) : localStorage.setItem('snapshot.' + k, JSON.stringify(v)); } catch { return null; } };
-const settings = { spot: 'front', muted: false, volume: 1, announcer: 'am_fenrir', ...store('settings') };
+const settings = { spot: 'front', side: 'random', muted: false, volume: 1, announcer: 'am_fenrir', ...store('settings') };
 if (!Object.hasOwn(announcer.VOICES, settings.announcer)) settings.announcer = 'am_fenrir';
 announcer.setVoice(settings.announcer);
 const PICTURE = { brightness: 100, contrast: 100, colour: 100, shadows: 0 }; // the picture as designed, on a monitor
@@ -42,6 +43,7 @@ const EFFECTS = { shadows: 'Shadows', blur: 'Background blur', occlusion: 'Conta
 settings.effects = { ...Object.fromEntries(Object.keys(EFFECTS).map((k) => [k, true])), ...settings.effects };
 const goalies = store('goalies') || {}; // each player's difficulty, by player id
 if (!SPOTS[settings.spot]) settings.spot = 'front';
+if (!Object.hasOwn(WINGS, settings.side)) settings.side = 'random';
 
 // ---- Rendering. The tarp is treated as a window into the rink, seen from the
 // low behind the puck, so whatever is at the tarp plane (the goalie, by default) is life-size.
@@ -94,7 +96,7 @@ let shots = []; // this session's shots, all players; the full history is on the
 let lastShot = { seq: 0 }; // the result shown last, for the monitor page
 const goalieOf = (player) => { const g = goalies[player?.id ?? 'guest']; return g && dialsOf(g) ? g : 'college'; };
 const level = () => levelFor(goalieOf(players.current));
-const PANELS = { question: null, session: 'w', players: 'p', difficulty: 'g', picture: 'b', report: 'h', matchup: '7', planner: '8', avatar: 'v', align: 'l', go: null }; // panel: the key that closes it again
+const PANELS = { question: null, session: 'w', players: 'p', difficulty: 'g', picture: 'b', report: 'h', matchup: '7', planner: '8', avatar: 'v', align: 'l', go: null, start: null }; // panel: the key that closes it again
 const openPanel = () => Object.keys(PANELS).find((id) => !$(id).hidden);
 const paused = () => !!openPanel() || !$('pattern').hidden || !$('whole').hidden; // someone is at the keyboard, not shooting
 
@@ -113,6 +115,7 @@ function reposition() {
 
 /** A shot from the cameras or the mouse. x, y: metres on the tarp. age: seconds since it hit. from: where it left the stick, [x, z], if that was seen. */
 function takeShot({ x, y, speed, flightSpeed, age = 0, simulated, from: start }) {
+  if (openPanel() === 'start' && !show) closePanel('start'); // they are already shooting: free shoot it is
   if (paused() || show) return;
   if (round && round.state !== 'running') return;
   if (replay || (round?.drill === 'aim' && (live || !round.target)) || (round?.drill === 'quick' && live)) return;
@@ -160,12 +163,15 @@ function finish(s) {
   {
     const source = s.simulated ? 'mouse' : input;
     const row = { source, mode, goalie: goalieOf(s.player), spot: trip ? 'rush' : settings.spot, distance: Math.round(s.placeAt(0).dist / FT), x: +net.x.toFixed(3), y: +net.y.toFixed(3), mph: s.speed ? +(s.speed / MPH).toFixed(1) : null, result, part: part || '', release: s.release === null ? null : +s.release.toFixed(3) };
-    shots.push({ ...row, time: new Date().toISOString(), player: s.player?.id });
+    shots.push({ ...row, time: new Date().toISOString(), player: s.player?.id }); if (s.player) steppedUp(s.player.id);
+    if (cleared?.player === s.player?.id) cleared = null;
+    if (result !== 'goal') cheered = false;
+    round?.list.push({ ...row, target: round.target, hit: !!aim?.hit });
     players.save(s.player, 'shots', row).then((saved) => {
       if (!saved) return;
       const { before, after } = saved, streak = players.best(after, 'free');
-      if (before.hardest && after.hardest > before.hardest) notice(`Hardest shot yet: ${Math.round(after.hardest)} mph`);
-      else if (streak > 2 && streak > players.best(before, 'free')) notice(`Best goal streak: ${streak}`);
+      if (before.hardest && Math.round(after.hardest) > Math.round(before.hardest)) celebrate('hardest', Math.round(after.hardest), result === 'goal');
+      else if (streak > 2 && streak > players.best(before, 'free')) { if (cheered) notice(`Best goal streak: ${streak}`); else celebrate('streak', streak, true); cheered = true; }
     });
     if (round) {
       const quick = round.drill === 'quick', won = aim ? aim.hit : quick ? result === 'goal' || result === 'save' : result === 'goal'; round.won = won; round.n++;
@@ -215,17 +221,17 @@ const toRoomPoint = (place, p) => { const [x, z] = toRoom(place, p.x, p.z); retu
 // ---- Modes
 function banner(html, ms) { $('center').innerHTML = html; $('center').hidden = false; clearTimeout(bannerTimer); if (ms) bannerTimer = setTimeout(() => { $('center').hidden = true; }, ms); }
 const esc = (text) => { const e = document.createElement('i'); e.textContent = text; return e.innerHTML; };
-/** Starts a game. extra: `steps` for a practice plan. */
+/** Starts a game. extra: `steps` for a practice plan, or `practice`, the one corner to aim at. */
 function setMode(m, extra = {}) {
   mode = m; clearTimeout(bannerTimer); endShow(); stopReplay(); $('center').hidden = true; $('game').hidden = m === 'free';
   if (m !== 'match') match = null;
   $('right').classList.toggle('vs', m === 'match'); $('versus').hidden = m !== 'match';
   for (const e of document.querySelectorAll('#right [data-m]')) e.hidden = m !== 'free' && e.dataset.m !== m; // in a game, only its own record
   live = null; trip = null; puck.visible = false; newStance();
-  round = m === 'free' ? null : { score: 0, goals: 0, hits: 0, known: null, shots: 0, streak: 0, source: input, player: players.current, step: 0, ...extra };
+  round = m === 'free' ? null : { score: 0, goals: 0, hits: 0, known: null, list: [], shots: 0, streak: 0, source: input, player: players.current, step: 0, ...extra };
   $('score').textContent = 0; $('scoreunit').textContent = m === 'plan' ? `of ${PLAN_SHOTS}` : 'pts'; $('streak').textContent = '';
-  if (m === 'target' && players.current) { const r = round; players.history().then((old) => { r.known = summarize(old); }, () => {}); } // so it can favour your weak spots
-  if (round) beginDrill(m === 'plan' ? extra.steps[0] : m === 'match' ? turnDrill() : DRILLS[m]);
+  if (m === 'target' && players.current && !extra.practice) { const r = round; players.history().then((old) => { r.known = summarize(old); }, () => {}); } // so it can favour your weak spots
+  if (round) beginDrill(m === 'plan' ? extra.steps[0] : m === 'match' ? turnDrill() : { ...DRILLS[m], zone: extra.practice });
 }
 function beginDrill({ drill, kind, of, zone }) {
   const skating = drill === 'skate';
@@ -233,12 +239,12 @@ function beginDrill({ drill, kind, of, zone }) {
   live = null; trip = null; puck.visible = false; if (skating) startTrip();
   $('unit').textContent = drill === 'timed' ? 'sec' : `of ${of}`; $('clock').textContent = drill === 'timed' ? ROUND : 1;
 }
-function startTrip() { trip = { run: makeRush(round.kind, venue, level()), t: 0, pace: 1, stride: 0 }; newStance(); live = null; puck.visible = false; }
+function startTrip() { trip = { run: makeRush(round.kind, venue, level(), Math.random, round.kind === 'rush' ? sideFor(settings.side, round.attempt) : null), t: 0, pace: 1, stride: 0 }; newStance(); live = null; puck.visible = false; }
 /** What is about to happen, for the countdown. */
 function introduce() {
   if (match) return match.game === 'horse' ? `<small>${esc(match.current.name)} calls first</small>` : `${round.said ? `<small>${esc(round.said)}</small>` : ''}<small>${esc(match.current.name)}${match.sudden ? ', sudden death' : `, attempt ${match.current.taken + 1} of 5`}</small>`;
   const step = mode === 'plan' ? round.steps[round.step] : null, lead = step ? `<small>Step ${round.step + 1} of ${round.steps.length}: ${step.label}, ${step.of} shots, ${step.goal}</small>` : '';
-  return lead + (round.drill === 'skate' ? `<small>${RUSHES[round.kind]}, attempt ${round.attempt} of ${round.of}</small>` : round.drill === 'quick' ? '<small>Wait for green, then shoot as fast as you can</small>' : '');
+  return lead + (round.drill === 'skate' ? `<small>${RUSHES[round.kind]}, attempt ${round.attempt} of ${round.of}${round.kind === 'rush' ? `, from the ${trip.run.side}` : ''}</small>${round.kind === 'rush' && round.attempt === 1 ? `<small>Side: ${WINGS[settings.side]} (D changes it)</small>` : ''}` : round.drill === 'quick' ? '<small>Wait for green, then shoot as fast as you can</small>' : '');
 }
 
 function tickRound(dt) {
@@ -310,6 +316,7 @@ function nextTrip() {
 const turnDrill = () => (match.game === 'duel' ? { drill: 'skate', kind: 'shootout', of: 1 } : { drill: 'aim', of: Infinity });
 function startMatch(game, ids, rematch) {
   const people = ids.map((id) => players.list.find((p) => p.id === id)).filter(Boolean); if (people.length < 2) return;
+  for (const p of people) steppedUp(p.id);
   const begin = () => { match = new Match(game, people); step(match.current); setMode('match'); drawVersus(); };
   announcer.hush(); if (people.length > 2) { begin(); return announcer.say(...people.map((p) => welcome(p.name, lookOf(p).number))); }
   setMode('free');
@@ -354,14 +361,22 @@ function endReplay() { if (!replay || replay.leaving) return; replay.leaving = t
 function endRound() {
   round.state = 'over';
   const { player, score, goals, shots: n, source } = round, old = player && source === input ? mode === 'plan' ? round.beat : players.best(player, mode) : null;
-  const line = mode === 'plan' && player && n ? (old === null ? 'Your mark to beat next week' : score > old ? `You beat last time's ${old}!` : `Last time: ${old}. Try again before Monday`) : !n ? 'No shots taken' : !player ? 'Playing as a guest, so not saved' : score > (old || 0) ? 'New personal best' : `Personal best: ${old || 0}`;
+  const best = n && mode !== 'plan' && !round.practice && !!player && source === input && score > (old || 0), lesson = n ? takeaway(round.list) : null;
+  round.next = lesson?.zone ?? null;
+  const line = round.practice ? 'Practice, so not counted as a record' : mode === 'plan' && player && n ? (old === null ? 'Your mark to beat next week' : score > old ? `You beat last time's ${old}!` : `Last time: ${old}. Try again before Monday`) : !n ? 'No shots taken' : !player ? 'Playing as a guest, so not saved' : best ? `New personal best${old ? `, up ${score - old}` : ''}!` : `Personal best: ${old || 0}`;
   round.final = line;
   const key = { timed: 2, shootout: 3, rush: 4, target: 5, quick: 6, plan: 8 }[mode];
-  banner(`${mode === 'plan' ? `${score} of ${PLAN_SHOTS}` : `${score} points`}<small>${mode === 'quick' ? `${round.hits} of ${n} on net in time, ${goals} goals` : mode === 'plan' ? round.steps.map((q) => q.label).join(', ') : mode === 'target' ? `${round.hits} of ${n} on target` : `${goals} goals on ${n} shots`}</small><small>${line}</small><small>Next or ${key}: play again &nbsp; N: next player &nbsp; 1: free shoot</small>`);
-  if (n) announcer.say(finalScore(score, mode !== 'plan' && !!player && source === input && score > (old || 0)));
-  if (n) players.save(player, 'rounds', { source, mode, goalie: goalieOf(player), spot: mode in RUSHES ? 'rush' : settings.spot, distance: Math.round(spotLayout.dist / FT), score, goals, shots: n });
+  banner(`${mode === 'plan' ? `${score} of ${PLAN_SHOTS}` : `${score} points`}<small>${mode === 'quick' ? `${round.hits} of ${n} on net in time, ${goals} goals` : mode === 'plan' ? round.steps.map((q) => q.label).join(', ') : mode === 'target' ? `${round.hits} of ${n} on target` : `${goals} goals on ${n} shots`}</small><small${best ? ' class="best"' : ''}>${line}</small>${lesson ? `<small class="lesson">${lesson.text}</small>` : ''}<small>Next or ${key}: play again &nbsp; N: next player &nbsp; 1: free shoot</small>${round.next ? `<button data-practice>${practiceName()} (T)</button>` : ''}`);
+  if (best) { play('cheer'); rink.cheer(); }
+  if (n) announcer.say(finalScore(score, best));
+  if (n && !round.practice) players.save(player, 'rounds', { source, mode, goalie: goalieOf(player), spot: mode in RUSHES ? 'rush' : settings.spot, distance: Math.round(spotLayout.dist / FT), score, goals, shots: n });
   play('buzzer');
 }
+
+/** Ten shots at the corner the last round went worst in. */
+const practiceName = () => `Practise: ${ZONES[round.next].label.toLowerCase()}`;
+const practise = () => { if (round?.state === 'over' && round.next) setMode('target', { practice: round.next }); };
+$('center').addEventListener('click', (e) => { if (e.target.closest('[data-practice]')) practise(); });
 
 // ---- Difficulty panel
 const openDifficulty = () => { $('dwho').textContent = players.current?.name ?? 'Guest'; $('difficulty').hidden = false; drawDifficulty(); };
@@ -438,19 +453,41 @@ async function find(task) {
   if (!$('align').hidden) openAlign(end);
 }
 
+// ---- Taking turns
+const today = { get: () => { try { return JSON.parse(sessionStorage.getItem('snapshot.group')) || []; } catch { return []; } }, set: (g) => sessionStorage.setItem('snapshot.group', JSON.stringify(g)) }; // kept while the window is open
+function steppedUp(id) { today.set(joined(today.get(), id, Date.now())); store('lately', lately(store('lately') || [], id)); }
+/** Hands over to whoever shoots after this player, or asks who that is. */
+function nextShooter() {
+  if (midRound() || (live && !live.done)) return; // a shot in the air is still theirs
+  const id = upNext(today.get(), players.current?.id, players.list.map((p) => p.id), Date.now());
+  if (id === null) { if (!$('go').hidden) closePanel('go'); return openSession(true); }
+  players.select(players.list.find((p) => p.id === id)); notice(`Now shooting: ${players.current.name}`); play('beep');
+}
+
 // ---- Who's shooting: asked when a session starts
+let starting = null; // the panel after which to offer a quick start, when a session begins
+function openStart() {
+  $('startwho').textContent = players.current?.name ?? 'Guest'; $('start').hidden = false; $('starts').firstElementChild.focus({ focusVisible: true });
+}
+for (const [id, name, about] of [['free', 'Free shoot', 'No clock. Just shoot.'], ['timed', '60 seconds', 'Score all you can.'], ['match', 'Match', 'Take on a friend.']]) {
+  const b = document.createElement('button'), title = document.createElement('b'), text = document.createElement('span'); b.dataset.id = id; title.textContent = name; text.textContent = about; b.append(title, text);
+  b.addEventListener('click', () => { closePanel('start'); if (id !== 'free') actions[id](); }); $('starts').append(b);
+}
 function card(name, number, picture, on, run) {
   picture ||= PHOTO; const b = document.createElement('button'), face = document.createElement('img'), label = document.createElement('span'), n = document.createElement('b');
   Object.assign(face, { src: picture, alt: '' }); n.textContent = number; label.append(n, name); b.append(face, label); if (on) b.setAttribute('aria-current', 'true'); b.addEventListener('click', run); return b;
 }
-function openSession() { $('session').hidden = false; $('localerror').textContent = ''; $('session').querySelector('.close').textContent = players.current ? `Carry on as ${players.current.name}` : 'Play as a guest'; drawSession(); ($('cards').querySelector('[aria-current]') || $('cards').firstElementChild || $('localname')).focus({ focusVisible: true }); }
+/** other: start on someone who isn't shooting now. */
+function openSession(other) { $('session').hidden = false; $('localerror').textContent = ''; $('session').querySelector('.close').textContent = players.current ? `Carry on as ${players.current.name}` : 'Play as a guest'; drawSession(); ((!other && $('cards').querySelector('[aria-current]')) || $('cards').querySelector('button:not([aria-current])') || $('cards').querySelector('button') || $('localname')).focus({ focusVisible: true }); }
 function drawSession() {
-  const here = players.list.map((p) => ({ name: p.name, number: lookOf(p).number, picture: p.picture, roster: p.roster, on: p.id === players.current?.id, run: () => shooter(p) }));
+  const here = players.list.map((p) => ({ id: p.id, name: p.name, number: lookOf(p).number, picture: p.picture, roster: p.roster, on: p.id === players.current?.id, run: () => shooter(p) }));
   const all = [...here, ...players.waiting.map((m) => ({ ...m, roster: m.slug, run: async () => { const p = await players.join(m); if (p) shooter(p); else if (!$('session').hidden) openSession(); } }))];
-  all.sort((a, b) => !a.roster - !b.roster || a.number - b.number || a.name.localeCompare(b.name)); $('cards').replaceChildren(...all.map((c) => card(c.name, c.number, c.picture, c.on, c.run)));
+  all.sort((a, b) => !a.roster - !b.roster || a.number - b.number || a.name.localeCompare(b.name));
+  const { recent, rest } = byRecent(all, store('lately') || []), title = (text) => { const h = document.createElement('h2'); h.textContent = text; return h; }, cards = (list) => list.map((c) => card(c.name, c.number, c.picture, c.on, c.run));
+  $('cards').replaceChildren(...(recent.length ? [title('Played lately'), ...cards(recent), ...(rest.length ? [title('Everyone else')] : [])] : []), ...cards(rest));
 }
-function shooter(p) { players.select(p); closePanel('session'); announcer.hush(); announcer.say(welcome(p.name, lookOf(p).number)); }
-$('newlocal').addEventListener('submit', async (e) => { e.preventDefault(); if (await players.add($('localname').value)) { $('localname').value = ''; closePanel('session'); announcer.hush(); announcer.say(welcome(players.current.name, lookOf(players.current).number)); openAvatar(); } else $('localerror').textContent = $('error').textContent; });
+function shooter(p) { players.select(p); steppedUp(p.id); closePanel('session'); announcer.hush(); announcer.say(welcome(p.name, lookOf(p).number)); }
+$('newlocal').addEventListener('submit', async (e) => { e.preventDefault(); if (await players.add($('localname').value)) { $('localname').value = ''; steppedUp(players.current.id); if (starting) starting = 'avatar'; closePanel('session'); announcer.hush(); announcer.say(welcome(players.current.name, lookOf(players.current).number)); openAvatar(); } else $('localerror').textContent = $('error').textContent; });
 
 // ---- Avatar panel: tried on in the arena, beside the panel
 function openAvatar() {
@@ -497,14 +534,27 @@ function callGoal(speed) {
   $('call').innerHTML = `<b>Goal</b><span>${speed ? `${Math.round(speed / MPH)} mph` : ''}</span>`;
   $('call').hidden = true; void $('call').offsetWidth; $('call').hidden = false; clearTimeout(callTimer); callTimer = setTimeout(() => { $('call').hidden = true; }, 2300);
 }
+let bestTimer, cheered = false; // cheered: this run of goals has had its fanfare
+/** A new personal best: its own graphic, once a goal's has gone, and a word from the announcer. */
+function celebrate(kind, value, wait) {
+  clearTimeout(bestTimer); $('best').hidden = true;
+  bestTimer = setTimeout(() => {
+    if (show) return;
+    $('best').innerHTML = `<b>Personal best</b><span>${kind === 'hardest' ? `${value} mph` : `${value} in a row`}</span>`; $('best').hidden = false; $('notice').hidden = true; play('cheer', { gain: 0.7 }); rink.cheer();
+    bestTimer = setTimeout(() => { $('best').hidden = true; }, 3400);
+  }, wait ? 1500 : 300);
+  if (!round) announcer.say(personalBest(kind, value)); // in a round he has the score to call
+}
 function showResult(text, kind, speed, detail = '') {
   $('detail').textContent = detail;
   $('result').textContent = text; $('result').className = kind; $('speed').textContent = speed ? Math.round(speed / MPH) : '--';
   lastShot = { text, kind, mph: speed ? Math.round(speed / MPH) : null, detail, seq: lastShot.seq + 1 };
 }
-function notice(text, bad) {
+let said = { seq: 0 }; // the last notice, for the monitor
+function notice(text, bad, ms = 3500) {
+  said = { text, bad: !!bad, seq: said.seq + 1 };
   $('notice').textContent = text; $('notice').className = bad ? 'bad' : ''; $('notice').hidden = false;
-  clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 3500);
+  clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { $('notice').hidden = true; }, ms);
 }
 const players = new Players({
   spot: () => settings.spot, goalieOf, onNotice: notice, onDifficulty: () => openDifficulty(), onAvatar: () => openAvatar(),
@@ -543,18 +593,31 @@ const changeSound = (to) => { Object.assign(settings, to); store('settings', set
 const changeVolume = (by) => { changeSound({ muted: false, volume: Math.min(1, Math.max(0.2, Math.round((settings.volume + by) * 5) / 5)) }); play('beep'); };
 applySound();
 const announcerName = () => (settings.announcer === 'off' ? 'off' : `voice ${announcer.VOICES[settings.announcer]}`);
+let leaving = { id: null, at: 0 };
+/** Another game from the keyboard. Once a round has begun it takes a second press, so a stray key can't throw it away. */
+function startGame(m) {
+  const begun = midRound() && (match || round.shots || round.attempt > 1 || round.step), now = performance.now();
+  if (begun && !(leaving.id === m && now - leaving.at < 3000)) { leaving = { id: m, at: now }; return notice(`Press ${Object.keys(keys).find((k) => keys[k] === m)} again to leave this game`, true, 3000); }
+  leaving = { id: null, at: 0 }; $('notice').hidden = true; setMode(m);
+}
+const setSide = (to) => { settings.side = to; store('settings', settings); if (trip && round.kind === 'rush' && round.state === 'countdown') { startTrip(); round.shown = null; } notice(`Rush from: ${WINGS[to]}`); };
+let cleared = null; // the stats just cleared, until that player's next shot
+const canRestore = () => !!cleared && cleared.player === players.current?.id;
 const actions = {
   menu: () => openGo(),
   mute: () => changeSound({ muted: !settings.muted }), louder: () => changeVolume(0.2), quieter: () => changeVolume(-0.2),
   announcer: () => { const all = Object.keys(announcer.VOICES); settings.announcer = cycle(all, settings.announcer); store('settings', settings); announcer.setVoice(settings.announcer); notice(`Announcer: ${announcerName()}`); announcer.say('Welcome to the home of your Delaware Knights!'); },
   players: () => { if (!midRound()) players.open(); },
-  next: () => { if (!midRound()) players.next(); },
-  free: () => setMode('free'), timed: () => setMode('timed'), shootout: () => setMode('shootout'), rush: () => setMode('rush'), target: () => setMode('target'), quick: () => setMode('quick'),
+  next: () => nextShooter(), practise,
+  free: () => startGame('free'), timed: () => startGame('timed'), shootout: () => startGame('shootout'), rush: () => startGame('rush'), target: () => startGame('target'), quick: () => startGame('quick'),
   match: () => { if (!midRound()) openMatchup(); }, plan: () => { if (!midRound()) openPlanner(); }, setup: () => window.open('/setup.html', 'setup'),
   session: () => { if (!midRound()) { leaveRound(); openSession(); } },
   align: () => { if (!midRound()) { leaveRound(); if (!document.fullscreenElement && innerHeight < screen.height - 2) actions.full(); openAlign(); } },
   picture: () => { $('picture').hidden = false; }, avatar: () => { if (!midRound()) openAvatar(); }, report: () => { if (!midRound()) report.open(); },
   level: () => { if (!midRound()) openDifficulty(); },
+  side: () => { // before a rush sets off, it changes that one too
+    setSide(cycle(Object.keys(WINGS), settings.side));
+  },
   spot: () => changeSpot(1), spotBack: () => changeSpot(-1),
   go: () => { // get on with it: skip the replay, start early, call another corner, or play again
     if (replay) endReplay();
@@ -566,9 +629,14 @@ const actions = {
   full: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().then(() => navigator.keyboard?.lock?.(['Escape'])).catch(() => {})),
   export: exportCsv,
   monitor: () => window.open('/monitor.html', 'snapshot-monitor', 'popup,width=1280,height=720'), // drag it to the second screen, then click it for full screen
-  reset: () => { shots = shots.filter((q) => q.player !== players.current?.id); drawStats(); showResult('Ready', '', null); },
+  reset: () => { // and the same again to undo it
+    const player = players.current?.id;
+    if (canRestore()) { shots = [...cleared.shots, ...shots]; cleared = null; drawStats(); return notice('Session stats are back'); }
+    if (!mine().length) return notice('No session stats to clear');
+    cleared = { player, shots: mine() }; shots = shots.filter((q) => q.player !== player); drawStats(); showResult('Ready', '', null); notice('Session stats cleared. Press R again to undo', false, 6000);
+  },
 };
-const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', c: 'setup', b: 'picture', v: 'avatar', l: 'align', w: 'session', h: 'report', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', o: 'monitor', e: 'export', r: 'reset', p: 'players', n: 'next', m: 'mute', k: 'announcer', '-': 'quieter', '=': 'louder', '+': 'louder' };
+const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', c: 'setup', b: 'picture', v: 'avatar', l: 'align', w: 'session', h: 'report', g: 'level', s: 'spot', d: 'side', a: 'spotBack', ' ': 'go', f: 'full', o: 'monitor', e: 'export', r: 'reset', t: 'practise', p: 'players', n: 'next', m: 'mute', k: 'announcer', '-': 'quieter', '=': 'louder', '+': 'louder' };
 const ALWAYS = ['mute', 'louder', 'quieter', 'full'];
 addEventListener('keydown', (e) => { const wasSilent = !audioRunning(); unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (finding) { if (e.key === 'Escape' || command(e)) { e.preventDefault(); finding = null; } return; }
@@ -584,35 +652,37 @@ addEventListener('keydown', (e) => { const wasSilent = !audioRunning(); unlock()
     if (arrows($(id), key)) return e.preventDefault();
     const b = $(id).querySelector(`[data-id="${keys[key]}"]`); if (b && key !== ' ') { e.preventDefault(); if (!b.disabled) b.click(); return; }
   }
+  if (id === 'start') { const b = $(id).querySelector(`[data-id="${keys[key]}"]`); if (b && key !== ' ') { e.preventDefault(); return b.click(); } }
   if (id) { if (key === 'escape' || (key === PANELS[id] && !typing)) closePanel(id); return; }
   if (key === 'escape') return openGo();
   const a = keys[key]; if (a) { e.preventDefault(); actions[a](); } });
 /** A press on the presentation clicker. */
 function clicker(cmd) {
+  localStorage.setItem('snapshot.clicker', 'yes');
   const id = openPanel(); $('stage').classList.remove('menu'); if (show && !id) return leaveIntro();
   if (id) return cmd === 'menu' ? closePanel(id) : id === 'go' ? steerGroups($(id), cmd) : steer($(id), cmd);
-  if (cmd === 'next' && (round || replay)) actions.go(); else openGo();
+  if (cmd !== 'next') openGo(); else if (round || replay) actions.go(); else nextShooter();
 }
-function again() { if (match) startMatch(match.game, match.people.map((p) => p.id), true); else if (mode === 'plan') openPlanner(); else setMode(mode); }
+function again() { if (match) startMatch(match.game, match.people.map((p) => p.id), true); else if (mode === 'plan') openPlanner(); else setMode(mode, round?.practice ? { practice: round.practice } : {}); }
 
 // ---- The menu: [action, name] in groups. An action's key comes from `keys`. STAYS: leave the menu open afterwards.
 const MENU = {
-  Play: [['free', 'Free shoot'], ['timed', '60 seconds'], ['shootout', 'Shootout'], ['rush', 'Rush'], ['match', 'Match']],
+  Play: [['free', 'Free shoot'], ['timed', '60 seconds'], ['shootout', 'Shootout'], ['rush', 'Rush'], ['side', () => `Rush from: ${WINGS[settings.side]}`], ['match', 'Match']],
   Practice: [['target', 'Targets'], ['quick', 'Quick release'], ['plan', 'Weekly plan'], ['report', 'My shots']],
   Player: [['session', 'Who\'s shooting'], ['next', 'Next player'], ['players', 'Players and records'], ['avatar', 'Avatar'], ['spot', () => `From: ${SPOTS[settings.spot].label}`], ['level', () => `Goalie: ${level().label}`]],
-  Settings: [['align', 'Line up picture'], ['mute', () => $('sound').textContent], ['announcer', () => `Announcer: ${announcerName()}`], ['picture', 'Picture'], ['full', 'Full screen'], ['monitor', 'TV monitor'], ['setup', 'Cameras and setup'], ['export', 'Export shots'], ['reset', 'Clear session stats']],
+  Settings: [['align', 'Line up picture'], ['mute', () => $('sound').textContent], ['announcer', () => `Announcer: ${announcerName()}`], ['picture', 'Picture'], ['full', 'Full screen'], ['monitor', 'TV monitor'], ['setup', 'Cameras and setup'], ['export', 'Export shots'], ['reset', () => (canRestore() ? 'Undo clearing stats' : 'Clear session stats')]],
 };
-const STAYS = ['next', 'spot', 'mute', 'announcer', 'full'];
+const STAYS = ['side', 'next', 'spot', 'mute', 'announcer', 'full'];
 function openGo() { $('go').hidden = false; drawGo(); $('gotop').firstElementChild.focus({ focusVisible: true }); }
 function drawGo(focus) {
   const button = (id, text, run, cls = '') => { const b = document.createElement('button'), k = Object.keys(keys).find((q) => keys[q] === id); b.dataset.id = id; b.className = cls; b.textContent = text; if (k) { const key = document.createElement('kbd'); key.textContent = k.toUpperCase(); b.append(key); } b.addEventListener('click', run); return b; };
   const then = (f) => () => { closePanel('go'); f(); }, busy = midRound();
   $('gotitle').textContent = players.current?.name ?? 'Guest';
-  $('gotop').replaceChildren(...(busy ? [button('keep', 'Keep playing', then(() => {}), 'gold'), button('end', 'End this game', then(() => setMode('free')))] : [...(round ? [button('again', 'Play again', then(again), 'gold')] : []), button('close', round ? 'Close' : 'Back to shooting', then(() => {}))]));
+  $('gotop').replaceChildren(...(busy ? [button('keep', 'Keep playing', then(() => {}), 'gold'), button('end', 'End this game', then(() => setMode('free')))] : [...(round ? [button('again', 'Play again', then(again), 'gold')] : []), ...(round?.next ? [button('practise', practiceName(), then(practise))] : []), button('close', round ? 'Close' : 'Back to shooting', then(() => {}))]));
   $('groups').replaceChildren(...Object.entries(MENU).map(([title, items]) => {
     const group = document.createElement('section'), head = button(title, title, () => group.querySelector('.items button:not(:disabled)')?.focus({ focusVisible: true }), 'group'), list = document.createElement('div'); list.className = 'items';
     list.append(...items.map(([id, name]) => {
-      const b = button(id, typeof name === 'function' ? name() : name, STAYS.includes(id) ? () => { if (id === 'next' && round) setMode('free'); actions[id](); if (!$('go').hidden && !players.isOpen) drawGo(id); else closePanel('go'); } : then(actions[id]));
+      const b = button(id, typeof name === 'function' ? name() : name, STAYS.includes(id) ? () => { if (id === 'next' && round) setMode('free'); actions[id](); if (!$('go').hidden) drawGo(id); } : then(actions[id]));
       b.disabled = busy && !['mute', 'announcer', 'full', 'picture'].includes(id); if (id === mode) b.setAttribute('aria-current', 'true'); return b;
     }));
     head.disabled = !list.querySelector('button:not(:disabled)'); group.append(head, list); return group;
@@ -646,8 +716,8 @@ async function openPlanner() {
   $('startplan').disabled = false; $('startplan').focus({ focusVisible: true });
 }
 $('startplan').addEventListener('click', () => { if (!plan) return; const { steps, beat } = plan; closePanel('planner'); setMode('plan', { steps, beat }); });
-const closePanel = (id) => { if (id === 'question') return players.unask(); $(id).hidden = true; if (id === 'session') sessionStorage.setItem('snapshot.asked', 1); if (id === 'avatar') endShow(); if (id === 'align') { $('frame').hidden = true; if (saving) saveFit(); } document.activeElement?.blur(); };
-for (const id of ['session', 'picture', 'align', 'avatar', 'report', 'matchup', 'planner']) $(id).querySelector('.close').addEventListener('click', () => closePanel(id));
+const closePanel = (id) => { if (id === 'question') return players.unask(); $(id).hidden = true; if (id === 'session') sessionStorage.setItem('snapshot.asked', 1); if (id === 'avatar') endShow(); if (id === 'align') { $('frame').hidden = true; if (saving) saveFit(); } document.activeElement?.blur(); if (starting === id) { starting = null; openStart(); } };
+for (const id of ['session', 'picture', 'align', 'avatar', 'report', 'matchup', 'planner', 'start']) $(id).querySelector('.close').addEventListener('click', () => closePanel(id));
 $('menu').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (show && !ALWAYS.includes(b.dataset.act)) { if (openPanel()) closePanel('avatar'); else return leaveIntro(); } actions[b.dataset.act](); b.blur(); });
 let idle; const wake = (e) => {
   // The menu opens from the top edge, above the crossbar, so it never blocks a mouse shot.
@@ -680,16 +750,64 @@ addEventListener('pointerup', (e) => {
 });
 
 let playersReady = false;
-function maybeOpenSession() { if (playersReady && !show && !sessionStorage.getItem('snapshot.asked') && !openPanel()) openSession(); }
+function maybeOpenSession() { if (playersReady && !show && !sessionStorage.getItem('snapshot.asked') && !openPanel()) { starting = 'session'; openSession(); } }
 function startLaunchIntro() {
-  show = new LaunchIntro(theatre, { box: $('intro'), play, effects });
+  show = new LaunchIntro(theatre, { box: $('intro'), play, effects, brief: !!sessionStorage.getItem('snapshot.intro') }); // in full once, then just the title
   show.isLaunch = true;
-  show.begin = () => { endShow(); maybeOpenSession(); };
+  show.begin = () => { sessionStorage.setItem('snapshot.intro', 1); endShow(); maybeOpenSession(); };
   $('stage').classList.add('show');
 }
 
 /** Fills the picture with the calibration pattern while setup looks for it. */
 function showPattern(what) { for (const [id, when] of [['pattern', 'pattern'], ['whole', 'whole']]) { const p = $(id); if (what === when && !p.src.endsWith('.png')) p.src = '/api/pattern.png'; p.hidden = what !== when; } }
+// ---- Told what to do by the monitor page (manage.js)
+/** Closes whatever is open and skips an intro, so the game can change. */
+function clearWay() {
+  starting = null; for (let id; (id = openPanel());) closePanel(id);
+  if (show?.isLaunch) { for (const k of ['intro', 'asked']) sessionStorage.setItem('snapshot.' + k, 1); clearTimeout(wipeTimer); endShow(); }
+}
+const byId = (id) => players.list.find((p) => p.id === id);
+const free = () => { if (midRound()) { notice('End the game first', true); return false; } clearWay(); return true; };
+const managed = {
+  play({ mode: m }) { if (m !== 'free' && !Object.hasOwn(DRILLS, m)) return; clearWay(); setMode(m); },
+  async plan() { clearWay(); setMode('free'); await openPlanner(); if (plan) $('startplan').click(); },
+  match({ game: g, ids }) { if (!Object.hasOwn(GAMES, g) || !Array.isArray(ids)) return; clearWay(); game = g; lineup = [...new Set(ids)].filter(byId); startMatch(g, lineup); },
+  go() { if (show && !openPanel()) leaveIntro(); else actions.go(); },
+  end() { clearWay(); setMode('free'); },
+  again() { if (round?.state === 'over') { clearWay(); again(); } },
+  practise() { clearWay(); practise(); },
+  pause() { if (!openPanel() && !show) openGo(); else if (openPanel() === 'go') closePanel('go'); },
+  next() { if (free()) { if (upNext(today.get(), players.current?.id, players.list.map((p) => p.id), Date.now()) === null) notice('Nobody else has shot yet. Pick someone'); else nextShooter(); } },
+  async shooter({ id, slug }) {
+    if (!free()) return;
+    const member = players.waiting.find((m) => m.slug === slug), p = member ? await players.join(member) : byId(id) ?? null; if ((member && !p) || !free()) return;
+    players.select(p); if (p) steppedUp(p.id); notice(`Now shooting: ${p?.name ?? 'Guest'}`);
+  },
+  async add({ name }) { if (!free()) return; if (await players.add(String(name))) { steppedUp(players.current.id); notice(`Now shooting: ${players.current.name}`); } else notice($('error').textContent, true); },
+  rename({ id, name }) { if (byId(id)) return players.rename(byId(id), String(name)); },
+  look({ id, look }) { const p = byId(id); if (p && look && typeof look === 'object') return players.setLook(p, { ...lookOf(p), ...look }); },
+  level({ id, goalie: g }) {
+    if (typeof g !== 'string' || !dialsOf(g)) return; if (id === (players.current?.id ?? null)) { if (midRound()) return void free(); return setGoalie(g); }
+    if (byId(id)) { goalies[id] = g; store('goalies', goalies); }
+  },
+  async remove({ id }) { const p = byId(id); if (!p || !free()) return; players.arming = p.id; await players.remove(p); if (!byId(id)) notice(`${p.name} deleted`); },
+  spot({ spot }) { if (!Object.hasOwn(SPOTS, spot) || !free()) return; settings.spot = spot; leaveRound(); reposition(); },
+  side({ side }) { if (Object.hasOwn(WINGS, side)) setSide(side); },
+  sound({ muted, volume }) { if (typeof muted === 'boolean') changeSound({ muted }); else if (volume >= 0.2 && volume <= 1) changeSound({ muted: false, volume }); },
+  voice({ voice }) { if (Object.hasOwn(announcer.VOICES, voice)) { settings.announcer = voice; store('settings', settings); announcer.setVoice(voice); announcer.say('Welcome to the home of your Delaware Knights!'); } },
+  reset() { actions.reset(); },
+  picture({ to }) { if (to && Object.entries(to).every(([k, v]) => PICTURE_DIALS.some(([d, , lo, hi]) => d === k && v >= lo && v <= hi))) setPicture(to); },
+  align({ open, corner: c, by, big: b, reset, find: task }) {
+    if (open === false) return finding ? void (finding = null) : $('align').hidden || closePanel('align');
+    if (open) { if (free()) { leaveRound(); openAlign(); } return; }
+    if ($('align').hidden || finding) return;
+    if (c in SIDES) { corner = +c; drawAlign(); } if (typeof b === 'boolean') { big = b; drawAlign(); } if (Array.isArray(by)) nudge(Math.sign(by[0]) || 0, Math.sign(by[1]) || 0);
+    if (reset) $('alreset').click(); if (['align', 'auto'].includes(task)) find(task);
+  },
+  answer({ n }) { $('question').querySelectorAll('button')[n]?.click(); },
+};
+function manage(m) { if (Object.hasOwn(managed, m.act) && (!finding || m.act === 'align')) managed[m.act](m); }
+
 // ---- The monitor page (monitor.html): what is happening, sent a few times a second when it changes
 let wire = null, aired = '', airedAt = 0;
 function onAir() {
@@ -699,6 +817,11 @@ function onAir() {
     mode, modeLabel: match ? GAMES[match.game].label : MODES[mode], source: input, replay: !!replay, intro: !!show,
     round: roundOf(round, mode, { timed: ROUND, planShots: PLAN_SHOTS }), match: matchOf(match, match && GAMES[match.game].label),
     last: lastShot, session: sessionOf(mine()), career: careerOf(p, (m) => players.best(p, m)), net: { halfW: NET.halfW, h: NET.h },
+    control: controlOf({
+      list: players.list, waiting: players.waiting, recent: store('lately') || [], here: today.get().map((g) => g.id), goalieOf, lookOf, current: p?.id ?? null, goalie: goalieOf(p),
+      spot: settings.spot, side: settings.side, busy: !!midRound(), panel: openPanel() ?? null, launch: !!show?.isLaunch, calling: !!match?.calling, practise: round?.state === 'over' && round.next ? practiceName() : null, restore: canRestore(),
+      muted: settings.muted, volume: settings.volume, voice: settings.announcer, voices: announcer.VOICES, picture: settings.picture, align: $('align').hidden ? null : { corner, big, say: $('alsay').textContent }, finding: finding ? $('finding').textContent : null, question: players.question ?? null, said,
+    }),
   };
 }
 function sendOnAir(now) {
@@ -714,6 +837,7 @@ function connect() {
     if (m.type === 'hello') { showPattern(m.show); const was = input; handling = null; input = m.source === 'cameras' ? 'camera' : m.source; if (was !== input) leaveRound(); players.load(input).then(() => { playersReady = true; maybeOpenSession(); }); link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release. Shift + move: stickhandle', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
     else if (m.type === 'shot') takeShot({ x: m.x, y: m.y, speed: m.speed, flightSpeed: m.flight_speed, age: m.age, from: m.from });
     else if (m.type === 'puck') { if (!live && !replay && !paused()) guard.see(performance.now() / 1000 - m.age, m.x, m.z); }
+    else if (m.type === 'do') manage(m);
     else if (m.type === 'show') showPattern(m.what);
     else if (m.type === 'screen') { if ($('align').hidden || finding) { fit = m.screen; resize(); } }
     else if (m.type === 'venue') location.reload(); // the room was measured again in setup
@@ -725,10 +849,18 @@ function connect() {
 reposition(); drawStats(); connect(); startLaunchIntro();
 if (fit && !fits(fit, innerWidth, innerHeight)) notice('Press F for full screen, so the picture lands on the tarp\'s marks');
 
+// ---- The controls, along the bottom until the first few shots have been taken
+function drawHint() {
+  const on = !round && !show && !openPanel() && !live && shots.length < 3; $('hint').classList.toggle('on', on); if (!on) return;
+  const clicker = input === 'camera' || localStorage.getItem('snapshot.clicker'), text = `${input === 'mouse' ? 'Hold the mouse button, aim and let go to shoot \u2022 ' : ''}${clicker ? 'Next \u25B6 new shooter \u2022 \u25C0 Back menu' : 'N new shooter \u2022 Esc menu'}`;
+  if ($('hint').textContent !== text) $('hint').textContent = text;
+}
+setInterval(drawHint, 200);
+
 // ---- Main loop
 let last = performance.now();
 renderer.setAnimationLoop((now) => {
-  const took = now - last, dt = Math.min(0.05, took / 1000); last = now;
+  const took = now - last, dt = Math.max(0, Math.min(0.05, took / 1000)); last = now; // the first frame can be stamped before the page was ready
   if (took < 250) slow = Math.max(0, slow + (took > 24 ? 1 : -1)); // longer gaps are a hidden tab, not slow drawing
   if (slow > 90 && detail > 0.55) { detail *= 0.8; slow = 0; resize(); }
   if (took < 250) fps += (1000 / took - fps) * 0.05;

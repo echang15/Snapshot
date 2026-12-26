@@ -58,6 +58,22 @@ export function advice({ zones, all, best, worst }) {
   return out.length ? out : ['Your goals are spread evenly. Try targets (5) to sharpen your aim.'];
 }
 
+/**
+ * The one thing to take from a round. list: its shots; where he had a corner to hit, `target` says which and `hit` whether he did.
+ * Returns { text, zone: the corner to practise, or null }, or null when nothing stands out.
+ */
+export function takeaway(list) {
+  const count = (some, zone) => { const n = {}; for (const s of some) n[zone(s)] = (n[zone(s)] || 0) + 1; return Object.entries(n).sort((a, b) => b[1] - a[1])[0] || [null, 0]; }, name = (k) => ZONES[k].label.toLowerCase();
+  const [missed, times] = count(list.filter((s) => s.target && !s.hit), (s) => s.target);
+  if (times >= 2) return { text: `You missed the ${name(missed)} ring ${times} times`, zone: missed };
+  const free = list.filter((s) => !s.target), { all } = summarize(free), off = all.high + all.wide;
+  if (off >= 3 && off / free.length >= 0.4) return { text: `${off} of ${free.length} missed the net${all.high > all.wide * 1.5 ? ', mostly high' : all.wide > all.high * 1.5 ? ', mostly wide' : ''}`, zone: null };
+  const at = (s) => zoneOf(s.x, s.y), [stopped, saves] = count(free.filter((s) => s.result === 'save'), at);
+  if (saves >= 2) return { text: `He stopped you ${saves} times: ${name(stopped)}`, zone: stopped };
+  const [scored, goals] = count(free.filter((s) => s.result === 'goal'), at);
+  return goals >= 2 ? { text: `Your best spot: ${name(scored)}, ${goals} goals`, zone: null } : null;
+}
+
 /** One entry per day with shots, oldest first. */
 export function byDay(shots, days = 10) {
   const out = new Map();

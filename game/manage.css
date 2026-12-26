@@ -1,0 +1,23 @@
+#top .bugs { margin-right: 148px; }
+/* The Manage panel on the monitor page, over the right of the broadcast. Same 1920 x 1080 frame as monitor.css. */
+#managebutton, #manage button { font: inherit; color: var(--ink); background: #0c5230; border: 0; border-radius: 6px; padding: 9px 20px; cursor: pointer; line-height: 1.15; }
+/* Above the slate too, so it is there before the game is. */
+#managebutton { position: absolute; z-index: 7; top: 24px; right: 48px; font-size: 26px; font-weight: 700; text-transform: uppercase; transition: opacity .3s; } body.idle #managebutton[aria-expanded=false] { opacity: 0; }
+#manage { position: absolute; z-index: 7; top: 0; right: 0; bottom: 0; width: 1180px; display: flex; flex-direction: column; padding: 24px 36px 20px 42px; font-size: 27px; background: linear-gradient(90deg, var(--gold) 6px, transparent 0), #04211a; box-shadow: -30px 0 80px rgb(0 0 0 / .7); }
+#manage header { display: flex; align-items: center; gap: 28px; padding-bottom: 16px; border-bottom: 2px solid rgb(255 255 255 / .14); } #manage header h2 { margin: 0; font-size: 40px; } #manage nav { flex: 1; display: flex; gap: 10px; } #manage nav button { font-size: 30px; font-weight: 700; }
+#manage .page { flex: 1; min-height: 0; overflow: auto; padding: 18px 12px 18px 4px; scrollbar-color: #2f8a5b transparent; }
+#manage h3 { margin: 24px 0 12px; padding-top: 16px; font-size: 25px; } #manage .edit h3 { margin-top: 18px; }
+#manage p { margin: 8px 0 12px; color: var(--soft); line-height: 1.25; } #manage .bad { color: #ff9c94; }
+#manage .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; } #manage .row > span { min-width: 96px; color: var(--soft); } #manage .row output { min-width: 56px; text-align: center; font-size: 34px; font-weight: 800; }
+#manage button:hover:not(:disabled), #managebutton:hover { background: #1a6b42; } #manage button:disabled, #manage fieldset:disabled { opacity: .4; cursor: default; }
+#manage :is(button, input):focus-visible, #managebutton:focus-visible { outline: 4px solid #fff; outline-offset: 1px; }
+#manage :is(button[aria-pressed=true], button.gold) { background: var(--gold); color: var(--deep); font-weight: 700; } #manage :is(button[aria-pressed=true], button.gold):hover:not(:disabled) { background: #ffd062; }
+#manage button.sure, #manage button.sure:hover:not(:disabled) { background: #b3261e; color: #fff; font-weight: 700; }
+#manage .games { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; } #manage .game { min-height: 92px; padding: 12px 16px; text-align: left; } #manage .game b { display: block; font-size: 32px; } #manage .game small { font-size: 21px; font-weight: 500; opacity: .85; }
+#manage .split { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 30px; align-items: start; } #manage .list { display: grid; gap: 6px; }
+#manage .person { display: grid; grid-template-columns: 50px 44px minmax(0, 1fr); align-items: center; column-gap: 12px; padding: 7px 12px; text-align: left; } #manage .person img { grid-row: 1 / 3; width: 50px; height: 50px; border-radius: 50%; object-fit: cover; } #manage .person b { grid-row: 1 / 3; font-size: 32px; font-style: italic; } #manage .person span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #manage .person small { font-size: 19px; opacity: .8; } #manage .person small:empty { display: none; } #manage .person span:has(+ small:empty) { grid-row: 1 / 3; }
+#manage .field, #manage .field label { display: flex; align-items: center; gap: 14px; } #manage .field { margin-bottom: 12px; } #manage .field span { color: var(--soft); white-space: nowrap; } #manage .field input { width: 300px; font: inherit; color: var(--ink); background: #02130c; border: 2px solid #2f8a5b; border-radius: 6px; padding: 7px 14px; }
+#manage fieldset { border: 0; } #manage .slider { display: grid; grid-template-columns: 230px 1fr 86px; align-items: center; gap: 16px; padding: 3px 0; } #manage .slider input { width: 100%; height: 28px; accent-color: var(--gold); } #manage .slider output { text-align: right; font-weight: 700; }
+#manage .camera { display: flex; gap: 16px; } #manage .camera b { min-width: 200px; color: var(--ink); }
+#manage .ask { margin-top: 16px; padding: 18px 22px 8px; background: #0c5230; border: 3px solid var(--gold); } #manage .ask p { color: var(--ink); font-size: 30px; font-weight: 700; }
+#said { min-height: 34px; margin: 0 !important; font-weight: 700; color: var(--goal) !important; } #said.bad { color: #ff9c94 !important; }

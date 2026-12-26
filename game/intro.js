@@ -129,11 +129,13 @@ export class Intro extends Show {
   }
 }
 
+const DROP = 7.5; // when the title lands, on the beat
 /** Game launch intro video for Knights Snap Shot, synced to the 128 BPM arena anthem. */
 export class LaunchIntro extends Show {
-  constructor(set, { box, play, effects }) {
+  /** brief: only the title, for when the page is loaded again. */
+  constructor(set, { box, play, effects, brief }) {
     super(set);
-    Object.assign(this, { box, play, effects, length: 12.5, scene: null, stopped: false, fired: false, lamp: 0 });
+    Object.assign(this, { box, play, effects, t: brief ? DROP : 0, length: brief ? DROP + 2 : 12.5, scene: null, stopped: false, fired: false, lamp: 0 });
     this.add({ number: 11, face: 4, skin: 0, visor: 'clear' }, 'green');
     this.add({ number: 19, face: 2, skin: 0, visor: 'clear' }, 'green');
     for (const f of this.figures) f.visible = false;
@@ -141,7 +143,7 @@ export class LaunchIntro extends Show {
     this.stage = el('div', '', 'launch-stage');
     this.early = this.hero(); this.early.style.filter = 'opacity(0.004)'; // drawn once unseen, or the browser stops for a moment when it first appears
     box.replaceChildren(this.early, this.stage, this.hint); box.hidden = false;
-    playMusic({ offset: 0, gain: 0.78, loop: false, fadeIn: 0.1 });
+    playMusic({ offset: this.t, gain: 0.78, loop: false, fadeIn: 0.1 });
   }
 
   hero() {
@@ -196,7 +198,7 @@ export class LaunchIntro extends Show {
         });
         puck.visible = false; this.look([-0.10 + 0.1 * w, 0.34 + 0.10 * w, 3.35 - 0.12 * w], [0, 0.66, -0.3], 44);
       }
-    } else if (this.t < 7.5) {
+    } else if (this.t < DROP) {
       const u = this.t - 5.625, hitAt = 1.12, FLY = 0.46;
       if (this.enter('shot')) { this.play('boom', { gain: 0.7 }); this.show(el('div', 'Light The Lamp', 'launch-tag')); f1.visible = false; rink.net.group.visible = true; }
       // He stands side-on to the net, which is on his left.
@@ -210,7 +212,7 @@ export class LaunchIntro extends Show {
       if (s < 0.42) this.look([2.75 - 0.35 * u, 0.62 + 0.1 * u, 5.9 - Z + 0.2 * u], [-0.75, 0.68, 5.0 - Z], 42);
       else this.look([-0.35, 0.55, 3.4 - Z - 0.5 * s], [0.25, 0.62, -Z], 40);
     } else {
-      const u = this.t - 7.5;
+      const u = this.t - DROP;
       if (this.enter('drop')) {
         this.light('party'); rink.net.group.visible = true;
         rink.hitNet(new THREE.Vector3(0.62, 0.96, 0.05));

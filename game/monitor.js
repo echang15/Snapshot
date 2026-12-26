@@ -1,5 +1,6 @@
 // The monitor page: a TV-style picture of who is shooting, their round and their records, for a second screen.
-// The game sends what is happening (see onair.js); this only draws it.
+// The game sends what is happening (see onair.js); this draws it. The Manage panel (manage.js) sends back what to do.
+import { manager } from './manage.js';
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const SVG = 'http://www.w3.org/2000/svg', svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
@@ -13,7 +14,11 @@ let was = null; // the state drawn last, to see what changed
 const fit = () => document.documentElement.style.setProperty('--k', Math.min(innerWidth / 1920, innerHeight / 1080));
 addEventListener('resize', fit); fit();
 const full = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
-addEventListener('click', full); addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') full(); });
+addEventListener('click', (e) => { if (!e.target.closest('#manage, #managebutton') && $('manage').hidden) full(); });
+addEventListener('keydown', (e) => {
+  if (e.target.matches('input, select') && e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase(); if (k === 'f') full(); else if (k === 'm') controls.toggle(); else if (k === 'escape') controls.toggle(false);
+});
 let idle; addEventListener('mousemove', () => { document.body.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => document.body.classList.add('idle'), 2000); });
 const tick = () => { $('time').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }; tick(); setInterval(tick, 5000);
 
@@ -109,6 +114,7 @@ function goal(s) {
 }
 
 function draw(s) {
+  controls.update(s);
   $('tv').classList.toggle('off', !s);
   if (!s) { $('slatesay').textContent = 'Waiting for the game'; was = null; return; }
   const fresh = !!was && s.last.seq !== was.last.seq && s.player.id === was.player.id;
@@ -120,8 +126,10 @@ function draw(s) {
   was = s;
 }
 
+let wire = null;
+const controls = manager((act, more) => { if (wire?.readyState === WebSocket.OPEN) wire.send(JSON.stringify({ type: 'do', act, ...more })); });
 function connect() {
-  const ws = new WebSocket(`ws://${location.host}/ws?page=monitor`);
+  const ws = wire = new WebSocket(`ws://${location.host}/ws?page=monitor`);
   ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.type === 'onair') draw(m.state); };
   ws.onclose = () => { draw(null); $('slatesay').textContent = 'Snapshot isn’t running'; setTimeout(connect, 1500); };
 }

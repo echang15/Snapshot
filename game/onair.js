@@ -38,6 +38,15 @@ export function careerOf(p, best) {
   };
 }
 
+/** What the monitor's controls need to know: everyone who can play, latest first, and how the game is set up. x: the rest, passed on as it is. */
+export function controlOf({ list, waiting, recent, here, goalieOf, lookOf, ...x }) {
+  const place = (p) => { const i = recent.indexOf(p.id); return i < 0 ? Infinity : i; };
+  return {
+    ...x, players: [...list].sort((a, b) => (place(a) === place(b) ? a.name.localeCompare(b.name) : place(a) - place(b))).map((p) => ({ id: p.id, name: p.name, picture: p.picture, goalie: goalieOf(p), look: lookOf(p), here: here.includes(p.id) })),
+    waiting: waiting.map(({ slug, name, number }) => ({ slug, name, number })),
+  };
+}
+
 /** A head-to-head, from match.js. */
 export function matchOf(match, label) {
   if (!match) return null;

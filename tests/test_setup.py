@@ -246,6 +246,14 @@ def test_the_monitor_sees_what_the_game_shows(rig):
             stranger = await c.ws_connect("/ws", headers={"Origin": "http://evil.example"})
             await stranger.send_json({"type": "onair", "state": {"mode": "fake"}})
             await monitor.send_json({"type": "onair", "state": {"mode": "fake"}})
+            # The monitor runs the game; nobody else can.
+            boss = await c.ws_connect("/ws?page=monitor", headers=here)
+            fake = await c.ws_connect("/ws?page=monitor", headers={"Origin": "http://evil.example"})
+            await fake.send_json({"type": "do", "act": "end"})
+            await game.send_json({"type": "do", "act": "end"})
+            await boss.send_json(["do"])
+            await boss.send_json({"type": "do", "act": "play", "mode": "timed"})
+            assert await heard(game, "do") == {"type": "do", "act": "play", "mode": "timed"}
             await stranger.close()
             assert hub.on_air["state"] == {"mode": "timed"}
             assert (await c.get("/api/setup")).status == 200 and (await (await c.get("/api/setup")).json())["games"] == 1

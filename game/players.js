@@ -38,8 +38,9 @@ export class Players {
   /** A question with two answers. Resolves to true, false, or null when it is closed. */
   ask(text, yes, no) {
     return new Promise((done) => {
-      const box = $('question'), end = (v) => { box.hidden = true; this.unask = null; done(v); }; this.unask = () => end(null);
+      const box = $('question'), end = (v) => { box.hidden = true; this.unask = null; this.question = null; done(v); }; this.unask = () => end(null);
       const button = (label, v, cls) => { const b = el('button', label, cls); b.addEventListener('click', () => end(v)); return b; }, row = el('div', undefined, 'row'); row.append(button(yes, true, 'gold'), button(no, false), button('Cancel', null));
+      this.question = { text, answers: [yes, no, 'Cancel'] }; // the monitor can answer too
       box.replaceChildren(el('p', text), row); box.hidden = false; row.firstChild.focus({ focusVisible: true });
     });
   }
@@ -105,6 +106,10 @@ export class Players {
   versus(a, b) { return api('GET', `/${a.id}/versus/${b.id}?source=${this.source}`); }
 
   async setLook(player, look) { player.look = look; try { await api('PATCH', `/${player.id}`, { look }); } catch (e) { this.onNotice(`Not saved: ${e.message}`, true); } }
+
+  async rename(player, name) {
+    try { await api('PATCH', `/${player.id}`, { name }); await this.load(this.source); return true; } catch (e) { this.onNotice(e.message, true); }
+  }
 
   async add(name) {
     try {

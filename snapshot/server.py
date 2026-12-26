@@ -54,16 +54,21 @@ class Hub:
         await ws.send_json(self.hello())
         if page == "monitor" and self.on_air:
             await ws.send_json(self.on_air)
-        # Only the game says anything: what is on screen, for the monitor. Another web site's page can't pretend to be it.
+        # The game says what is on screen, for the monitor, and the monitor tells the game what to do. Another web site's page can do neither.
         ours = request.headers.get("Origin", "").split("://")[-1].rsplit(":", 1)[0] in ("localhost", "127.0.0.1")
         async for message in ws:
-            if page != "game" or not ours or message.type != WSMsgType.TEXT:
+            if page not in ("game", "monitor") or not ours or message.type != WSMsgType.TEXT:
                 continue
             try:
                 m = json.loads(message.data)
             except ValueError:
                 continue
-            if isinstance(m, dict) and m.get("type") == "onair" and isinstance(m.get("state"), dict):
+            if not isinstance(m, dict):
+                continue
+            if page == "monitor":
+                if m.get("type") == "do" and isinstance(m.get("act"), str):
+                    await self._broadcast(message.data, "game")
+            elif m.get("type") == "onair" and isinstance(m.get("state"), dict):
                 self.on_air = m
                 await self._broadcast(message.data, "monitor")
         self.clients.pop(ws, None)

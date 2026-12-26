@@ -131,7 +131,7 @@ class Store:
     def set_look(self, player_id, look):
         if not isinstance(look, dict):
             raise Invalid("Bad look")
-        clean = {k: int(number(look, k, 0, top)) for k, top in (("number", 99), ("face", 1), ("skin", 4))}
+        clean = {k: int(number(look, k, 0, top)) for k, top in (("number", 99), ("face", 4), ("skin", 4))}
         clean["visor"] = choice(look, "visor", VISORS)
         with self.db:
             self.db.execute("UPDATE players SET look = ? WHERE id = ?", (json.dumps(clean), player_id))

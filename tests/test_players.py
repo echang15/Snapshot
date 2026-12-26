@@ -204,11 +204,11 @@ def test_bad_opponents_are_refused(store, bad):
 
 
 def test_avatars(store):
-    p, look = store.add("Ann"), {"number": 29, "face": 1, "skin": 3, "visor": "gold"}
+    p, look = store.add("Ann"), {"number": 29, "face": 4, "skin": 3, "visor": "gold"}
     assert store.player(p, "camera")["look"] is None
     store.set_look(p, {**look, "extra": "ignored"})
     assert store.player(p, "camera")["look"] == look
-    for bad in ({"number": 100}, {"visor": "pink"}, {"skin": None}, {"face": 2}):
+    for bad in ({"number": 100}, {"visor": "pink"}, {"skin": None}, {"face": 5}):
         with pytest.raises(Invalid):
             store.set_look(p, {**look, **bad})
 

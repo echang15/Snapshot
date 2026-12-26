@@ -44,8 +44,8 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #notice.bad { background: #b3261e; color: #fff; font-size: calc(1.8 * var(--u)); }
 #players { position: absolute; inset: 5% 7%; z-index: 2; padding: 2%; overflow: auto; background: rgb(3 24 14); border-radius: calc(.4 * var(--u)); font-size: calc(1.7 * var(--u)); }
 #notice[hidden], #players[hidden], #difficulty[hidden], #empty[hidden], #table[hidden] { display: none; }
-:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question) header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8em; }
-:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question) h1 { font-size: 1.9em; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8em; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) h1 { font-size: 1.9em; }
 #players table { width: 100%; border-collapse: collapse; }
 #players th { color: #bfe0cd; font-weight: 500; font-size: .82em; text-align: right; padding: .2em .6em; vertical-align: bottom; }
 #players td { text-align: right; padding: .4em .6em; border-top: 1px solid rgb(255 255 255 / .12); font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -53,8 +53,8 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #players th#here, #players th#here2 { text-align: center; color: #feb81c; }
 #players td small { display: block; font-size: .7em; font-weight: 500; color: #bfe0cd; }
 #players tr.on { background: rgb(254 184 28 / .16); } #players .lead { color: #5fe08a; }
-:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question) button, #players input { font: inherit; color: inherit; background: #0c5230; border: 0; border-radius: .25em; padding: .3em .7em; }
-:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question) button { cursor: pointer; } :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question) button:hover { background: #1a6b42; } :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question) :focus-visible { outline: 2px solid #feb81c; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) button, #players input { font: inherit; color: inherit; background: #0c5230; border: 0; border-radius: .25em; padding: .3em .7em; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) button { cursor: pointer; } :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) button:hover { background: #1a6b42; } :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) :focus-visible { outline: 2px solid #feb81c; }
 #players .pick { font-weight: 700; } #players .remove { background: none; color: #bfe0cd; font-size: .8em; font-weight: 500; }
 #add { margin-top: 1em; } #error { color: #ff9c94; } #kind { color: #bfe0cd; margin-top: .8em; font-size: .85em; }
 #where { color: #bfe0cd; margin: -.2em 0 .5em; }
@@ -178,3 +178,16 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #hands { position: absolute; right: 1.2%; bottom: 14%; width: calc(12 * var(--u)); height: calc(9 * var(--u)); background: rgb(235 242 240 / .9); border-top: calc(.4 * var(--u)) solid #0a8a4b; } #hands[hidden] { display: none; }
 #hands i { position: absolute; width: calc(1.3 * var(--u)); height: calc(1.3 * var(--u)); margin: calc(-.65 * var(--u)); border-radius: 50%; background: #111; }
 #stage:is(.show, .replay) #hands { display: none; }
+/* A personal best, above the net. */
+#best { position: absolute; left: 50%; top: 9%; display: flex; align-items: stretch; transform: translateX(-50%) skewX(-12deg); font-weight: 900; font-style: italic; text-transform: uppercase; line-height: 1; white-space: nowrap; pointer-events: none; box-shadow: 0 calc(.5 * var(--u)) calc(2 * var(--u)) rgb(0 0 0 / .55); animation: sweep 3.4s cubic-bezier(.2, .9, .2, 1) both; }
+#best b { background: linear-gradient(180deg, #ffc83c, #e59f05); color: #06331d; padding: .2em .5em .14em; font-size: calc(4.4 * var(--u)); } #best span { background: linear-gradient(180deg, #0a8a4b, #04532c); padding: 0 .6em; font-size: calc(4 * var(--u)); display: grid; place-items: center; }
+/* The controls, until the first few shots have been taken. */
+#hint { position: absolute; left: 50%; bottom: 2.5%; transform: translateX(-50%); padding: .3em .9em; border-radius: .25em; background: rgb(3 24 14 / .8); font-size: calc(2 * var(--u)); font-weight: 600; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .6s; } #hint.on { opacity: 1; }
+/* The end of a round. */
+#center .best { color: #5fe08a; font-weight: 800; font-size: .46em; } #center .lesson { color: #feb81c; font-weight: 700; font-size: .4em; }
+#center button { justify-self: center; margin-top: .5em; font: inherit; font-size: .32em; font-weight: 700; padding: .35em .9em; border: 0; border-radius: .25em; background: #feb81c; color: #1c1206; cursor: pointer; pointer-events: auto; }
+/* Quick start. */
+#start { position: absolute; left: 14%; right: 14%; top: 24%; z-index: 2; padding: 2%; background: rgb(3 24 14 / .96); border-radius: calc(.4 * var(--u)); font-size: calc(1.8 * var(--u)); } #start p { margin-top: 1em; color: #d3e9dc; }
+#starts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1em; } #starts button { display: grid; gap: .3em; padding: 1.3em .8em; text-align: center; } #starts b { font-size: 1.8em; font-weight: 900; font-style: italic; text-transform: uppercase; color: #feb81c; line-height: 1; } #start button:focus-visible { outline: calc(.35 * var(--u)) solid #fff; }
+#cards h2 { grid-column: 1 / -1; margin: 0; } #cards h2:first-child { border: 0; padding: 0; }
+:is(#best, #start)[hidden] { display: none; } #best:not([hidden]) ~ #notice { top: 24%; }

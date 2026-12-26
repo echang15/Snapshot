@@ -57,5 +57,8 @@ export function score(match, before) {
 /** What score() needs to know about a match before a shot. */
 export const snap = (m) => ({ round: m.round, sudden: m.sudden, queue: m.queue.length });
 
+/** A record broken in the middle of things. kind: 'hardest' (mph) or 'streak' (goals). */
+export const personalBest = (kind, value) => (kind === 'hardest' ? `${value} miles an hour! That's a new personal best!` : `${start(say(value))} goals in a row! That's a new personal best!`);
+
 /** The end of a game played alone. */
 export const finalScore = (points, best) => `Final score: ${points} ${points === 1 ? 'point' : 'points'}.${best ? ' That\'s a new personal best!' : ''}`;

@@ -5,9 +5,10 @@
 <title>Knights Snap Shot: Monitor</title>
 <link rel="icon" href="assets/knights.png">
 <link rel="stylesheet" href="monitor.css">
+<link rel="stylesheet" href="manage.css">
 </head>
 <body>
-<!-- Drawn at 1920 x 1080 and scaled to the window. Click or press F for full screen. -->
+<!-- Drawn at 1920 x 1080 and scaled to the window. Click or press F for full screen, M to manage the game. -->
 <main id="tv" class="off">
   <header id="top">
     <div class="brand"><img src="assets/knights.png" alt=""><span>Knights <b>Snap Shot</b></span></div>
@@ -57,6 +58,8 @@
   </footer>
 
   <div id="goal" hidden aria-hidden="true"><div class="band"></div><div class="words"><b>Goal!</b><span id="goalwho"></span><span id="goalmph"></span></div></div>
+  <button id="managebutton" aria-expanded="false" aria-controls="manage">Manage</button>
+  <aside id="manage" hidden aria-label="Manage the game"></aside>
   <div id="slate"><img src="assets/knights.png" alt=""><b>Knights Snap Shot</b><span id="slatesay">Waiting for the game</span></div>
 </main>
 <script type="module" src="monitor.js"></script>

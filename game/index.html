@@ -45,6 +45,8 @@
     <div class="key"><i class="g"></i>goal <i class="s"></i>save <i class="m"></i>post or miss</div>
   </section>
   <div id="call" hidden aria-hidden="true"></div>
+  <div id="best" hidden aria-live="polite"></div>
+  <div id="hint"></div>
   <div id="light" hidden aria-hidden="true"></div>
   <div id="aim" hidden aria-live="polite"></div>
   <div id="center" hidden></div>
@@ -73,6 +75,11 @@
     <header><h1>Who's shooting?</h1><button class="close">Play as a guest</button></header>
     <div id="cards"></div>
     <form id="newlocal"><label for="localname">Not on the roster?</label> <input id="localname" maxlength="20" placeholder="New player's name" autocomplete="off"><button>Create player</button> <span id="localerror" role="alert"></span></form>
+  </section>
+  <section id="start" hidden aria-label="Quick start">
+    <header><h1>What's first, <span id="startwho"></span>?</h1><button class="close">Just shoot (Esc)</button></header>
+    <div id="starts"></div>
+    <p>Everything else is in the menu: Esc, or &#9664; Back on the clicker.</p>
   </section>
   <section id="question" hidden role="alertdialog" aria-label="Question"></section>
   <section id="difficulty" hidden aria-label="Difficulty">
