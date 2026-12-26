@@ -45,13 +45,13 @@ await document.fonts.load('italic 800 40px "Barlow Condensed"');
 export const LETTERS = '"Barlow Condensed", "Arial Black", Impact, sans-serif';
 
 const picture = async (file) => { const i = new Image(); i.src = `assets/sponsors/${file}`; await i.decode(); return i; };
-const [PIXEL8, TRISTATE, ERICCHANG] = await Promise.all(['pixel8.png', 'tristate.png', 'ericchangdev.png'].map(picture));
+const [PIXEL8, ERICCHANG, DRBECKY, WARDCHANG, NOQUESTION] = await Promise.all(['pixel8.png', 'ericchangdev.png', 'drbecky.webp', 'wardchang.webp', 'noquestion.webp'].map(picture));
 
 // From the middle of the end boards, going right; the last is just left of the middle. Either a sponsor's picture
 // (about 4 times as wide as it is high) with the colour around it (add 'fill' if it should run to the edges, trimmed to fit), or [name, background, lettering, second colour, badge].
 const SPONSORS = [
-  [PIXEL8, '#ffffff'], ['DELAWARE KNIGHTS', '#046a38', '#ffffff', '#feb81c', 'logo'], [TRISTATE, '#ffffff'], [ERICCHANG, '#ffffff', 'fill'],
-  [PIXEL8, '#ffffff'], ["LET'S GO KNIGHTS", '#f2f4f5', '#046a38', '#feb81c', 'logo'], [ERICCHANG, '#ffffff', 'fill'], [TRISTATE, '#ffffff'],
+  [PIXEL8, '#ffffff'], ['DELAWARE KNIGHTS', '#046a38', '#ffffff', '#feb81c', 'logo'], [DRBECKY, '#f4f8fc'], [ERICCHANG, '#ffffff', 'fill'], [PIXEL8, '#ffffff'],
+  ["LET'S GO KNIGHTS", '#f2f4f5', '#046a38', '#feb81c', 'logo'], [NOQUESTION, '#ebf0f3'], [ERICCHANG, '#ffffff', 'fill'], [WARDCHANG, '#edf2f4'],
 ];
 const PANEL = 3.66;
 export const ADS = PANEL * SPONSORS.length;
