@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { introduction } from './calls.js';
 import { career, rivalry, lookOf } from './profile.js';
 import { playMusic, stopMusic, audioRunning } from './audio.js';
-import { Skater, ready, skating, arriving, shooting, cheering, SHOT_HIT, SHOT_PUCK } from './skater.js';
+import { Skater, ready, skating, arriving, shooting, celebrating, SHOT_HIT, SHOT_PUCK } from './skater.js';
 
 const Z = 11; // where they stand: open ice, well out from the goal line
 const BEAT = 0.6, TITLE = 3 * BEAT, SKATES = 2 * BEAT, FACE = 2 * BEAT, STATS = 7 * BEAT, EACH = SKATES + FACE + STATS, FACEOFF = 10 * BEAT;
@@ -134,8 +134,8 @@ export class LaunchIntro extends Show {
   constructor(set, { box, play, effects }) {
     super(set);
     Object.assign(this, { box, play, effects, length: 12.5, scene: null, stopped: false, fired: false, lamp: 0 });
+    this.add({ number: 11, face: 4, skin: 0, visor: 'clear' }, 'green');
     this.add({ number: 19, face: 2, skin: 0, visor: 'clear' }, 'green');
-    this.add({ number: 27, face: 3, skin: 0, visor: 'clear' }, 'green');
     for (const f of this.figures) f.visible = false;
     this.hint = el('div', '', 'launch-hint');
     this.stage = el('div', '', 'launch-stage');
@@ -221,9 +221,9 @@ export class LaunchIntro extends Show {
       }
       this.lamp = Math.max(0, this.lamp - dt * 0.22);
       rink.setLamp(this.lamp > 0 ? 0.5 + 0.5 * Math.sin(this.t * 14) : 0);
-      puck.visible = true; puck.position.set(0.62, 0.03, -0.35); const g = 0.5 * ease(u / 2.5);
-      f0.position.set(-1.78, 0, 0.5 + g); f0.rotation.y = 0.30; s0.pose(cheering(u, -0.15), this.t, 0.25);
-      f1.position.set(1.78, 0, 0.4 + g); f1.rotation.y = -0.35; s1.pose(cheering(u + 0.35, 0.2), this.t, 0.25);
+      puck.visible = true; puck.position.set(0.62, 0.03, -0.35); const g = ease(u / 3.6); // gliding out from the net, slower and slower
+      f0.position.set(-1.98 + 0.22 * g, 0, 0.1 + 1.2 * g); f0.rotation.y = 0.16 + 0.16 * g; s0.pose(celebrating('scorer', u), this.t, 0.7 * (1 - g));
+      f1.position.set(1.95 - 0.13 * g, 0, 0.3 + 0.6 * g); f1.rotation.y = -0.22 - 0.16 * g; s1.pose(celebrating('teammate', u), this.t, 0.5 * (1 - g));
       this.look([0.12 * Math.sin(u * 0.5), 1.05 + 0.05 * u, 5.7 - Z + 0.14 * u], [0, 1.05, -Z], 33);
     }
     if (this.t < 0.12) for (const o of [f0, f1, rink.net.group]) o.visible = true; // still dark: get everything ready to draw, so no later scene has to wait
