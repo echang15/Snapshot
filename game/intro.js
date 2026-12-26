@@ -4,38 +4,44 @@ import * as THREE from 'three';
 import { introduction } from './calls.js';
 import { career, rivalry, lookOf } from './profile.js';
 import { playMusic, stopMusic, audioRunning } from './audio.js';
+import { Skater, ready, skating, arriving, shooting, cheering, SHOT_HIT, SHOT_PUCK } from './skater.js';
 
 const Z = 11; // where they stand: open ice, well out from the goal line
 const BEAT = 0.6, TITLE = 3 * BEAT, SKATES = 2 * BEAT, FACE = 2 * BEAT, STATS = 7 * BEAT, EACH = SKATES + FACE + STATS, FACEOFF = 10 * BEAT;
 const ease = (u) => { u = Math.max(0, Math.min(1, u)); return 1 - (1 - u) ** 3; };
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
-const LIGHTS = { title: { key: 0.02, rim: 2.6, fill: 0, air: 0.05, arena: 0.10 }, star: { key: 0.85, rim: 2.2, fill: 0.5, air: 0.4, arena: 0.24 }, fitting: { key: 0.9, rim: 1.6, fill: 1, air: 0.7, arena: 0.5 } };
+// Shares of the arena's normal lighting (see setHouse in rink.js), and how strong the light show is.
+const LIGHTS = { title: { key: 0.05, rim: 1.6, fill: 0.1, air: 0.10, arena: 0.22, show: 0.75 }, star: { key: 0.85, rim: 1.7, fill: 0.9, air: 0.6, arena: 0.55, show: 1 }, fitting: { key: 0.9, rim: 1.4, fill: 1.1, air: 0.75, arena: 0.6, show: 0.45 }, party: { key: 1, rim: 1, fill: 1, air: 1, arena: 0.9, show: 0.8 } };
+
+const clampWind = (v) => Math.max(0, Math.min(1, v));
+/** How far he still has to go at t, if he comes in at full speed and digs in to stop just after `hit`. */
+const run = (t, hit, speed = 6) => { const dig = 0.42, left = hit + dig / 2 - t; return left > dig ? speed * (left - dig / 2) : left > 0 ? speed * left * left / (2 * dig) : 0; };
 
 class Show {
-  /** set: { scene, camera, rink, goalie, skater, puck, ring, wardrobe } from the game. */
+  /** set: { scene, camera, rink, goalie, skater, puck, ring, wardrobe, stage } from the game. */
   constructor(set) {
-    this.set = set; this.t = 0; this.figures = []; this.focus = 5;
+    this.set = set; this.t = 0; this.figures = []; this.skaters = []; this.focus = 5;
     set.rink.group.position.set(0, 0, 0); set.rink.group.rotation.y = 0; set.rink.setLamp(0);
     for (const o of [set.goalie.group, set.rink.net.group, set.skater, set.puck, set.ring]) o.visible = false;
   }
-  add(look, sweater) { const f = this.set.wardrobe.dress(look, sweater); this.set.scene.add(f); this.figures.push(f); return f; }
-  look(from, to, fov) { const c = this.set.camera; c.position.set(from[0], from[1], Z + from[2]); c.lookAt(to[0], to[1], Z + (to[2] || 0)); c.fov = fov; c.near = 0.1; c.far = 90; c.updateProjectionMatrix(); this.focus = Math.hypot(from[0], from[2]) + 0.5; }
-  light(name) { this.set.rink.setHouse(LIGHTS[name], Z); }
-  end() { for (const f of this.figures) f.userData.discard(); this.figures = []; this.set.goalie.group.visible = this.set.rink.net.group.visible = true; this.set.rink.setHouse(null); }
+  add(look, sweater) { const f = this.set.wardrobe.dress(look, sweater); this.set.scene.add(f); this.figures.push(f); this.skaters.push(new Skater(f)); return f; }
+  look(from, to, fov) { const c = this.set.camera; c.position.set(from[0], from[1], Z + from[2]); c.lookAt(to[0], to[1], Z + (to[2] || 0)); c.fov = fov; c.near = 0.1; c.far = 90; c.updateProjectionMatrix(); this.focus = Math.hypot(from[0], from[2]) + 0.5; const f = this.figures.find((o) => o.visible)?.position; this.set.stage.run(this.t, this.shine, f ? [f.x, 1.1, f.z] : [0, 0, Z]); }
+  light(name) { this.shine = LIGHTS[name].show; this.set.rink.setHouse(LIGHTS[name], Z); }
+  end() { this.set.stage.off(); for (const f of this.figures) f.userData.discard(); this.figures = []; this.skaters = []; this.set.goalie.group.visible = this.set.rink.net.group.visible = true; this.set.rink.setHouse(null); }
 }
 
 /** Trying on an avatar: it turns slowly while you change it. */
 export class Fitting extends Show {
   constructor(set, look) { super(set); this.light('fitting'); this.wear(look); }
-  wear(look) { for (const f of this.figures) f.userData.discard(); this.figures = []; this.add(look, 'green'); }
-  frame(dt) { this.t += dt; this.figures[0].position.set(0, 0, Z); this.figures[0].rotation.y = Math.sin(this.t * 0.7) * 0.45; this.look([-0.35, 1.25, 3.5], [-0.62, 1.12], 34); }
+  wear(look) { for (const f of this.figures) f.userData.discard(); this.figures = []; this.skaters = []; this.add(look, 'green'); }
+  frame(dt) { this.t += dt; this.skaters[0].pose(ready(this.t, Math.sin(this.t * 0.7) * -0.25), this.t); this.figures[0].position.set(0, 0, Z); this.figures[0].rotation.y = Math.sin(this.t * 0.7) * 0.45; this.look([-0.35, 1.25, 3.5], [-0.62, 1.12], 34); }
 }
 
 export class Intro extends Show {
   /** people: the two players' records, in shooting order. games: promise of their past matches, or of null. brief: only the face-off, for a rematch. */
   constructor(set, { people, label, games, box, play, effects, brief, game, voice }) {
     super(set); Object.assign(this, { people, label, box, play, effects, scene: null, beat: -1, clock: 0, held: 0, voice, games: undefined });
-    this.looks = people.map(lookOf); this.looks.forEach((l, i) => this.add(l, i ? 'black' : 'green'));
+    this.looks = people.map(lookOf); this.looks.forEach((l, i) => this.add({ ...l, name: people[i].name.trim().split(/\s+/).pop() }, i ? 'black' : 'green'));
     this.t = brief ? TITLE + 2 * EACH : 0; this.length = TITLE + 2 * EACH + FACEOFF;
     playMusic({ offset: brief ? 7.5 : 0, gain: 0.68, loop: true, loopStart: 7.5, loopEnd: 22.5, fadeIn: 0.25 });
     const words = (g) => introduction(people, this.looks, game, g); this.words = words(null);
@@ -70,21 +76,22 @@ export class Intro extends Show {
 
   title(t) {
     if (this.enter('title')) { this.light('title'); this.play('boom'); this.voice.say(this.words.title); const d = el('div', undefined, 'title'); d.append(el('b', 'Head to head'), el('span', this.label)); this.show(d); }
-    this.figures.forEach((f, i) => { f.visible = true; f.position.set(i ? 0.62 : -0.62, 0, Z); f.rotation.y = i ? -0.25 : 0.25; });
+    this.figures.forEach((f, i) => { f.visible = true; f.position.set(i ? 0.62 : -0.62, 0, Z); f.rotation.y = i ? -0.25 : 0.25; this.skaters[i].pose(ready(t + i * 2, 0, 0.6), t); });
     this.look([0, 0.45, 6.4 - t * 0.35], [0, 0.95], 27);
   }
 
   star(i, t) {
     const f = this.figures[i], s = i ? 1 : -1; // he stands on this side of the picture, with his numbers on the other
-    this.figures[1 - i].visible = false; f.visible = true; f.rotation.y = -s * 0.16; f.position.set(0, 0, Z);
+    this.figures[1 - i].visible = false; f.visible = true; f.position.set(0, 0, Z);
+    const hit = SKATES * 0.62, { pose, turn } = arriving(t, hit, s, t * 1.25, 0, 0.16); this.skaters[i].pose(pose, this.clock, clampWind(1 - (t - hit) * 2)); f.rotation.y = turn; // he ends half turned, looking at you
     if (t < SKATES) { // skates in and stops hard
       if (this.enter('skates' + i)) { this.light('star'); this.play('boom'); this.play('stride'); this.play('stride', { delay: 0.35 }); this.voice.say(...this.words.stars[i]); this.show(this.name(i, 'big')); this.stopped = false; }
-      const u = ease(t / (SKATES * 0.8)); f.position.z = Z - 4.2 * (1 - u);
-      if (!this.stopped && t > SKATES * 0.55) { this.stopped = true; this.play('stop'); for (const e of [-1, 1]) this.effects.spray([e * 0.3, 0.02, Z + 0.15], [s * -1.2, 1.3, 1.9], 110, 1.2, 0.2); }
+      f.position.z = Z - run(t, hit);
+      if (!this.stopped && t > hit - 0.08) { this.stopped = true; this.play('stop'); for (const e of [-1, 1]) this.effects.spray([e * 0.3, 0.02, Z + 0.15], [s * -1.2, 1.5, 2.0], 220, 1.4, 0.35, 0.45); }
       this.look([-s * 0.75, 0.22, 2.6], [-s * 0.15, 0.80], 46);
     } else if (t < SKATES + FACE) {
       if (this.enter('face' + i)) { this.play('boom', { gain: 0.7 }); if (this.people[i].picture) this.show(this.portrait(i, 'behind'), this.portrait(i, 'full'), this.name(i, 'big')); }
-      const u = (t - SKATES) / FACE; f.rotation.y = 0; this.look([-s * (0.42 - 0.1 * u), 1.56, 1.35 - 0.12 * u], [-s * 0.10, 1.57], 27);
+      const u = (t - SKATES) / FACE; this.look([-s * (0.42 - 0.1 * u), 1.50, 1.45 - 0.12 * u], [-s * 0.10, 1.50, 0.12], 27);
     } else {
       if (this.enter('stats' + i)) { this.play('boom'); this.play('cheer', { gain: 0.5 }); this.set.rink.cheer(); this.show(this.card(i), ...(this.people[i].picture ? [this.portrait(i, i ? 'side r' : 'side l')] : [])); }
       if (this.people[i].picture) f.visible = false; // the picture takes his place
@@ -99,7 +106,7 @@ export class Intro extends Show {
       const d = el('div', undefined, 'faceoff'); d.append(this.name(0, 'l'), this.middle = el('div', undefined, 'record'), this.name(1, 'r')); this.show(el('div', 'VS', 'vs'), d); this.record(); this.voice.say(this.words.faceoff);
     }
     const u = ease(t / 0.9);
-    this.figures.forEach((f, i) => { const s = i ? 1 : -1; f.visible = true; f.position.set(s * (2.6 - 1.55 * u), 0, Z); f.rotation.y = -s * 0.5; });
+    this.figures.forEach((f, i) => { const s = i ? 1 : -1; f.visible = true; f.position.set(s * (2.6 - 1.55 * u), 0, Z); f.rotation.y = -s * (0.5 + 0.2 * u); this.skaters[i].pose(ready(t + i * 1.7, s * 0.25, ease((t - 0.5) / 1.2)), this.clock, 1 - u); });
     this.look([0, 0.9, 5.3 - 0.07 * t], [0, 0.80], 29);
   }
 
@@ -127,13 +134,19 @@ export class LaunchIntro extends Show {
   constructor(set, { box, play, effects }) {
     super(set);
     Object.assign(this, { box, play, effects, length: 12.5, scene: null, stopped: false, fired: false, lamp: 0 });
-    this.add({ number: 19, face: 0, skin: 0, visor: 'clear' }, 'green');
-    this.add({ number: 27, face: 1, skin: 1, visor: 'tinted' }, 'green');
+    this.add({ number: 19, face: 2, skin: 0, visor: 'clear' }, 'green');
+    this.add({ number: 27, face: 3, skin: 0, visor: 'clear' }, 'green');
     for (const f of this.figures) f.visible = false;
     this.hint = el('div', '', 'launch-hint');
     this.stage = el('div', '', 'launch-stage');
-    box.replaceChildren(this.stage, this.hint); box.hidden = false;
+    this.early = this.hero(); this.early.style.filter = 'opacity(0.004)'; // drawn once unseen, or the browser stops for a moment when it first appears
+    box.replaceChildren(this.early, this.stage, this.hint); box.hidden = false;
     playMusic({ offset: 0, gain: 0.78, loop: false, fadeIn: 0.1 });
+  }
+
+  hero() {
+    const hero = el('div', undefined, 'launch-hero'), crest = el('img', undefined, ''); crest.src = 'assets/knights.png'; crest.alt = '';
+    hero.append(crest, el('b', 'Knights'), el('strong', 'Snap Shot'), el('span', 'Delaware Knights Hockey')); return hero;
   }
 
   get done() { return this.t >= this.length; }
@@ -146,7 +159,14 @@ export class LaunchIntro extends Show {
     this.hint.textContent = audioRunning() ? 'Space or click to skip' : 'Click anywhere for sound  \u2022  Space to skip';
     const { puck, rink } = this.set, [f0, f1] = this.figures;
 
-    if (this.t < 1.875) {
+    const [s0, s1] = this.skaters, phase = this.t * 1.2, puckOn = (p, f) => { // the puck on the blade of his stick
+      const [,,, x, , z] = p.stick, c = Math.cos(f.rotation.y), n = Math.sin(f.rotation.y), a = x - 0.12, b = z + 0.10; puck.visible = true; puck.position.set(f.position.x + a * c + b * n, 0.014, f.position.z - a * n + b * c); puck.rotation.set(0, this.t * 5, 0);
+    };
+    const pushes = Math.floor(phase * 2 + 0.2), kick = (f, k) => { // snow off his skate at the end of each push
+      const s = (pushes + k) % 2 ? 1 : -1; if (this['kick' + k] !== pushes) { this['kick' + k] = pushes; this.effects.spray([f.position.x + s * 0.42, 0.02, f.position.z - 0.35], [s * 0.9, 0.7, -1.4], 26, 0.7, 0.12); if (!k) this.play('stride', { gain: 0.8 }); }
+    };
+
+    if (this.t < 1.875) { // ice level: the puck, and a skater coming out of the dark
       if (this.enter('reveal')) {
         this.light('title'); this.play('boom');
         const k = el('div', undefined, 'launch-kicker');
@@ -154,65 +174,58 @@ export class LaunchIntro extends Show {
         k.firstChild.src = 'assets/knights.png'; k.firstChild.alt = '';
         this.show(k);
       }
-      puck.visible = true; puck.position.set(0, 0.014, Z); puck.rotation.set(0, this.t * 2.4, 0);
-      this.look([-1.05 + this.t * 0.55, 0.22 + this.t * 0.16, 2.7 - this.t * 0.55], [0, 0.10, 0], 32);
+      f1.visible = rink.net.group.visible = false;
+      f0.visible = true; f0.position.set(0.55, 0, Z - 10.4 + this.t * 6.2); f0.rotation.y = 0; s0.pose(skating(phase, 1, 0), this.t, 1); kick(f0, 0);
+      puck.visible = true; puck.position.set(-0.1, 0.014, Z); puck.rotation.set(0, this.t * 0.6, 0);
+      this.look([-0.45 + this.t * 0.10, 0.13, 1.9], [0.12, 0.52, -1.5], 36);
     } else if (this.t < 5.625) {
-      const u = this.t - 1.875;
-      if (this.enter('rush')) {
-        this.light('star'); this.play('boom'); this.play('stride'); this.play('stride', { delay: 0.38 }); this.play('stride', { delay: 0.76 });
-        this.show(el('div', 'Step On The Ice', 'launch-tag'));
+      const u = this.t - 1.875; rink.net.group.visible = true; f0.visible = f1.visible = true;
+      if (this.enter('rush')) { this.light('star'); this.play('boom'); this.show(el('div', 'Step On The Ice', 'launch-tag')); }
+      if (u < 2.5) { // flat out, side by side; then in close
+        const near = u > 1.45, p0 = skating(phase, 1, 1, 0.05), z = 2.2 + 5.6 * u;
+        f0.position.set(-0.50, 0, z); f1.position.set(0.72, 0, z - 1.35); f0.rotation.y = f1.rotation.y = 0;
+        s0.pose(p0, this.t, 1); s1.pose(skating(phase * 1.06 + 0.35, 1, 0, -0.05), this.t + 3, 1); puckOn(p0, f0); kick(f0, 0); kick(f1, 1);
+        if (near) { const w = u - 1.45; this.look([-1.42 + 0.35 * w, 1.05, z - Z + 1.75], [-0.38, 1.10, z - Z + 0.1], 33); }
+        else this.look([-0.55 + 0.42 * u, 0.30 + 0.12 * u, z - Z + 3.5 - 0.25 * u], [0.08, 0.62, z - Z - 0.2], 44);
+      } else { // and stop, in a wall of snow
+        const w = u - 2.5, hit = 0.42;
+        [[f0, s0, 1, 0], [f1, s1, -1, 0.10]].forEach(([f, sk, side, late], i) => {
+          const { pose, turn } = arriving(w - late, hit, -side, phase + i * 0.4); f.position.set(-side * 0.88, 0, Z - 0.3 - i * 0.35 - run(w - late, hit)); f.rotation.y = turn; sk.pose(pose, this.t, clampWind(1 - (w - hit) * 2));
+          const key = 'dug' + i; if (!this[key] && w - late > hit - 0.10) { this[key] = true; this.play('stop', { gain: 1 - 0.3 * i }); }
+          if (this[key] && w - late < hit + 0.22) { const n = (this[key + 'n'] || 0) + dt * 2600; this[key + 'n'] = n % 1; for (const [up, on, fine] of [[2.1, 2.7, 0.35], [1.2, 1.6, 0.85]]) this.effects.spray([f.position.x, 0.04, f.position.z + 0.15], [side * -0.4, up, on], Math.floor(n / 2), 1.5, 0.42, fine); }
+        });
+        puck.visible = false; this.look([-0.10 + 0.1 * w, 0.34 + 0.10 * w, 3.35 - 0.12 * w], [0, 0.66, -0.3], 44);
       }
-      puck.visible = false; rink.net.group.visible = true;
-      f0.visible = true; f1.visible = true;
-      const p0 = ease(u / 2.2), p1 = ease((u - 0.35) / 2.3);
-      f0.position.set(-0.35 + 0.35 * p0, 0, Z - 5.2 * (1 - p0)); f0.rotation.y = 0.28 * (1 - p0) - 0.18;
-      f1.position.set(1.25 - 0.45 * p1, 0, Z - 5.6 * (1 - p1)); f1.rotation.y = -0.35;
-      if (!this.stopped && u > 1.75) {
-        this.stopped = true; this.play('stop');
-        for (const e of [-1, 1]) this.effects.spray([e * 0.28, 0.02, Z + 0.15], [-1.3, 1.35, 1.8], 120, 1.2, 0.2);
-      }
-      this.look([-1.15 + 0.35 * ease(u / 3.75), 0.32 + 0.35 * ease(u / 3.75), 2.9 - 0.4 * ease(u / 3.75)], [0.15, 0.85, -0.5], 42);
     } else if (this.t < 7.5) {
-      const u = (this.t - 5.625) / 1.875;
-      if (this.enter('shot')) {
-        this.play('boom', { gain: 0.7 });
-        this.show(el('div', 'Light The Lamp', 'launch-tag'));
-        f0.visible = f1.visible = false; rink.net.group.visible = true;
+      const u = this.t - 5.625, hitAt = 1.12, FLY = 0.46;
+      if (this.enter('shot')) { this.play('boom', { gain: 0.7 }); this.show(el('div', 'Light The Lamp', 'launch-tag')); f1.visible = false; rink.net.group.visible = true; }
+      // He stands side-on to the net, which is on his left.
+      const glide = 0.9 * Math.max(0, hitAt - u); f0.visible = true; f0.rotation.y = Math.PI / 2; f0.position.set(-SHOT_PUCK[2], 0, 5.2 + SHOT_PUCK[0] + glide);
+      s0.pose(shooting(u - hitAt + SHOT_HIT), this.t, 0.35);
+      const s = (u - hitAt) / FLY; puck.visible = true;
+      if (s < 0) { puck.position.set(0, 0.014, 5.2 + glide); puck.rotation.set(0, u * 3, 0); } else {
+        if (!this.fired) { this.fired = true; this.play('stick', { gain: 1 }); this.play('boom', { gain: 0.5 }); this.effects.spray([0, 0.02, 5.2], [0.2, 1.1, -2.6], 95, 0.9, 0.14); }
+        const k = Math.min(1, s); puck.position.set(0.62 * k, 0.02 + 0.94 * k, 5.2 - 5.15 * k); puck.rotation.set(0.4, k * 18, 0);
       }
-      puck.visible = true;
-      if (u < 0.72) {
-        const w = u / 0.72;
-        puck.position.set(0, 0.014, 5.2); puck.rotation.set(0, w * 4, 0);
-        this.look([-0.65 + 0.45 * w, 0.26 + 0.2 * w, 6.9 - Z - 0.6 * w], [0, 0.25, 4.2 - Z], 34);
-      } else {
-        if (!this.fired) {
-          this.fired = true; this.play('stick', { gain: 1 });
-          this.effects.spray([0, 0.02, 5.2], [0.4, 0.9, -1.8], 95, 0.9, 0.14);
-        }
-        const s = Math.min(1, (u - 0.72) / 0.28);
-        puck.position.set(0.62 * s, 0.02 + 0.94 * s, 5.2 - 5.15 * s);
-        puck.rotation.set(0.4, s * 18, 0);
-        this.look([-0.2 + 0.2 * s, 0.46 + 0.35 * s, 6.3 - Z - 3.0 * s], [0.3 * s, 0.65 * s + 0.2, -Z], 34);
-      }
+      if (s < 0.42) this.look([2.75 - 0.35 * u, 0.62 + 0.1 * u, 5.9 - Z + 0.2 * u], [-0.75, 0.68, 5.0 - Z], 42);
+      else this.look([-0.35, 0.55, 3.4 - Z - 0.5 * s], [0.25, 0.62, -Z], 40);
     } else {
       const u = this.t - 7.5;
       if (this.enter('drop')) {
-        rink.setHouse(null); rink.net.group.visible = true;
+        this.light('party'); rink.net.group.visible = true;
         rink.hitNet(new THREE.Vector3(0.62, 0.96, 0.05));
         this.play('net', { gain: 1.1 }); this.play('horn', { gain: 0.55 }); this.play('cheer', { gain: 0.8 });
         rink.cheer(); this.lamp = 1;
         f0.visible = f1.visible = true;
-        const hero = el('div', undefined, 'launch-hero');
-        const crest = el('img', undefined, ''); crest.src = 'assets/knights.png'; crest.alt = '';
-        hero.append(crest, el('b', 'Knights'), el('strong', 'Snap Shot'), el('span', 'Delaware Knights Hockey'));
-        this.show(hero);
+        this.show(this.hero()); this.early.remove();
       }
       this.lamp = Math.max(0, this.lamp - dt * 0.22);
       rink.setLamp(this.lamp > 0 ? 0.5 + 0.5 * Math.sin(this.t * 14) : 0);
-      puck.visible = true; puck.position.set(0.62, 0.03, -0.35);
-      f0.position.set(-1.35, 0, 5.5); f0.rotation.y = 0.35;
-      f1.position.set(1.45, 0, 5.8); f1.rotation.y = -0.4;
-      this.look([0.12 * Math.sin(u * 0.5), 1.05 + 0.1 * u, 3.6 - Z + 0.65 * u], [0, 0.72, -Z], 32);
+      puck.visible = true; puck.position.set(0.62, 0.03, -0.35); const g = 0.5 * ease(u / 2.5);
+      f0.position.set(-1.78, 0, 0.5 + g); f0.rotation.y = 0.30; s0.pose(cheering(u, -0.15), this.t, 0.25);
+      f1.position.set(1.78, 0, 0.4 + g); f1.rotation.y = -0.35; s1.pose(cheering(u + 0.35, 0.2), this.t, 0.25);
+      this.look([0.12 * Math.sin(u * 0.5), 1.05 + 0.05 * u, 5.7 - Z + 0.14 * u], [0, 1.05, -Z], 33);
     }
+    if (this.t < 0.12) for (const o of [f0, f1, rink.net.group]) o.visible = true; // still dark: get everything ready to draw, so no later scene has to wait
   }
 }

@@ -576,8 +576,9 @@ def blade():
     return combine("blade", [surface("bladeTape", field, (-0.04, -0.01, -0.03), (0.41, 0.10, 0.07), 0.003, material("bladeTape", c), c, 12000)])
 
 
-def person(name, at, hair, stubble, seed):
-    """A realistic head (tools/head, made by prepare_head.py) with the middle of its eyes at `at`."""
+def person(name, at, hair, stubble, seed, beard=0.0, temples=False, flow=False):
+    """A realistic head (tools/head, made by prepare_head.py) with the middle of its eyes at `at`.
+    beard: 0 to 1, how full. temples: short hair at the sides and nape. flow: long hair out of the back of the helmet."""
     d, folder, rng = np.load(ROOT / "tools" / "head" / f"{name}.npz"), ROOT / "tools" / "head", np.random.default_rng(seed)
     at = np.array(at, np.float32) + [0, 0, 0.088]  # stored relative to the tip of the nose
     skin = cv2.resize(cv2.imread(str(folder / f"{name}_skin.jpg")), None, fx=2, fy=2, interpolation=cv2.INTER_LANCZOS4)[..., ::-1].astype(np.float32)
@@ -630,6 +631,29 @@ def person(name, at, hair, stubble, seed):
     c.color = c.color * (1 - m) + np.array(hair, np.float32) * 0.8 * m
     c.height += 0.10 * m[..., 0]
 
+    # A beard, and the hair that shows below a helmet: many more and longer hairs, over darkened skin.
+    top = -0.036 - 0.62 * np.maximum(0.062 - side, 0) * (side > 0.026) + 0.004 * noise((H, W), 60, 3)  # the line across the cheek, never quite straight
+    lip = step(y, -0.036, -0.044) * step(side, 0.034, 0.026)  # moustache
+    chops = step(y, top + 0.004, top - 0.016) * step(side, 0.018, 0.032)
+    chin = step(y, -0.066, -0.076)
+    full = np.clip(np.maximum.reduce([lip, chops, chin, step(side, 0.060, 0.068) * step(y, 0.0, -0.02)]), 0, 1)
+    full = cv2.GaussianBlur(np.float32(full * step(z, -0.112, -0.096) * step(y, -0.150, -0.125) * (1 - lips)), (0, 0), 14) * beard * np.clip(0.85 + 0.18 * noise((H, W), 26, 2), 0.3, 1)
+    if temples:
+        shorn = step(y, -0.030, -0.018) * step(z, -0.082, -0.094) + step(z, -0.150, -0.165) * step(y, -0.110, -0.090)
+        full = np.maximum(full, cv2.GaussianBlur(np.float32(np.clip(shorn, 0, 1) * (place[..., 2] != 0)), (0, 0), 7) * 0.9)
+    if full.max() > 0:
+        c.color = c.color * (1 - 0.45 * full[..., None]) + np.array(hair, np.float32) * 0.8 * 0.45 * full[..., None]
+        for shade in (0.55, 0.9, 1.25, 1.7):
+            ink = np.zeros((H, W), np.uint8)
+            pts = rng.uniform((0, 0), (W, H), (260000, 2))
+            for px, py in pts[rng.random(len(pts)) < full[pts[:, 1].astype(int), pts[:, 0].astype(int)] * 0.8]:
+                t, n = rng.normal(0.0, 0.38), rng.uniform(9, 24)
+                cv2.line(ink, (int(px), int(py)), (int(px + np.cos(t) * n), int(py + np.sin(t) * n)), int(rng.uniform(90, 230)), 1, cv2.LINE_AA)
+            m = ink.astype(np.float32)[..., None] / 255 * np.minimum(1, full[..., None] * 2)
+            c.color = c.color * (1 - m) + np.minimum(np.array(hair, np.float32) * shade, 255) * m
+            c.height += 0.22 * m[..., 0]
+        c.rough += 0.20 * full
+
     # Skin relief: wrinkles and pores from the photograph, finer pores than it holds, and a shinier nose and brow.
     light = skin.mean(-1)
     c.height += np.clip(cv2.GaussianBlur(light, (0, 0), 1.5) - cv2.GaussianBlur(light, (0, 0), 9), -14, 14) * 0.010
@@ -660,7 +684,25 @@ def person(name, at, hair, stubble, seed):
     tone = skin[int(H * 0.45):int(H * 0.55), int(W * 0.80):int(W * 0.95)].mean((0, 1))
     low = at + [0, -0.075, -0.125]
     neck = surface(name + "Neck", lambda p: tube(p, low, low + np.array([0, -0.10, -0.02]), 0.054, 0.060), tuple(low - [0.08, 0.17, 0.09]), tuple(low + [0.08, 0.07, 0.08]), 0.006, material(name + "NeckSkin", color=tone, rough=0.5), None, 3000)
-    return [head, eyes, neck]
+    parts = [head, eyes, neck]
+    if flow:
+        locks = []
+        for a in np.linspace(-1.15, 1.15, 26):
+            r0, drop, kick = rng.uniform(0.076, 0.090), rng.uniform(0.050, 0.085), rng.uniform(0.012, 0.034)
+            o = at + [np.sin(a) * r0, -0.040, -0.112 - np.cos(a) * r0 * 0.85]
+            out = np.array([np.sin(a), 0, -np.cos(a)])
+            locks.append([tuple(o + out * kick * u ** 2 + [0.006 * np.sin(5 * u + a * 9), -drop * u, 0]) for u in np.linspace(0, 1, 6)])
+        strand = lambda p: np.min([path(p, k, 0.0072) for k in locks], 0) + 0.0012 * np.sin(p[..., 0] * 1900 + 40 * p[..., 1])
+        parts.append(surface(name + "Hair", strand, tuple(at + [-0.14, -0.16, -0.27]), tuple(at + [0.14, 0.0, -0.09]), 0.0028, material(name + "Hair", color=hair, rough=0.42, shine=0.5), None, 16000))
+    return parts
+
+
+def faces():
+    """More heads for the skater, to swap for the teammate's. game/avatar.js picks one by name."""
+    at = (0, 1.614, 0.030)
+    return combine("faces", [*person("captain", at, (84, 55, 36), 0.5, 3, beard=1.0, temples=True, flow=True),
+                             *person("rookie", at, (18, 14, 13), 0.35, 4, beard=0.10, temples=True),
+                             *person("veteran", at, (24, 20, 20), 0.9, 5, beard=0.30, temples=True)])
 
 
 def mask():
@@ -1186,7 +1228,7 @@ def skin(ob, p, arms, neck, hip):
 
 
 PARTS = {"padLeft": lambda: pad(-1), "padRight": lambda: pad(1), "skateLeft": lambda: skate(-1), "skateRight": lambda: skate(1),
-         "glove": glove, "blocker": blocker, "stick": stick, "blade": blade, "mask": mask, "pants": pants, "collar": collar, "jersey": jersey, "skater": skater}
+         "glove": glove, "blocker": blocker, "stick": stick, "blade": blade, "mask": mask, "pants": pants, "collar": collar, "jersey": jersey, "skater": skater, "faces": faces}
 
 if __name__ == "__main__":
     import time

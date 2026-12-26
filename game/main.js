@@ -3,7 +3,7 @@ import { FT, MPH, G, NET, PUCK, PRESETS, DIALS, SPOTS, RUSHES, spotPlace, makeRu
 import { buildRink, bounce } from './rink.js';
 import { Broadcast } from './post.js';
 import { Effects } from './effects.js';
-import { Goalie, loadSkater } from './goalie.js';
+import { Goalie, loadSkater, loadFaces } from './goalie.js';
 import { gloveOut } from './rig.js';
 import { loadMotion } from './motion.js';
 import { play, setVolume, setTension, soundDelay, unlock, audioRunning } from './audio.js';
@@ -19,6 +19,7 @@ import { lay, fits, plain } from './screen.js';
 import * as announcer from './announcer.js';
 import { welcome, score, snap, finalScore } from './calls.js';
 import { Guard, withGuard } from './guard.js';
+import { ShowLights } from './lights.js';
 import { lookOf, FACES, SKINS, VISORS } from './profile.js';
 import { makePlan, progress, PLAN_SHOTS } from './plans.js';
 import { arrows, command, steer, steerGroups } from './clicker.js';
@@ -49,7 +50,7 @@ camera.position.copy(eye);
 const tv = new Broadcast(renderer, scene, camera);
 const rink = buildRink(scene, renderer);
 const goalie = await Goalie.load(renderer.capabilities.getMaxAnisotropy()); scene.add(goalie.group);
-const wardrobe = new Wardrobe(await loadSkater(), goalie.part.mask), skater = wardrobe.dress({ number: 17, face: 0, skin: 0, visor: 'clear' }, 'black'); scene.add(skater);
+const wardrobe = new Wardrobe(...await Promise.all([loadSkater(), goalie.part.mask, loadFaces()])), skater = wardrobe.dress({ number: 17, face: 0, skin: 0, visor: 'clear' }, 'black'); scene.add(skater);
 const effects = new Effects(scene), puck = effects.puck;
 const ring = new THREE.Group(); { // marks the target on the net, in front of everything
   const glow = (geo, opacity) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfeb81c).multiplyScalar(1.5), transparent: true, opacity, depthTest: false, depthWrite: false })); m.renderOrder = 20; ring.add(m); };
@@ -311,7 +312,7 @@ function startMatch(game, ids, rematch) {
   const games = players.versus(...people).catch(() => null);
   show = new Intro(theatre, { people, label: GAMES[game].label, games, box: $('intro'), play, effects, brief: rematch, game, voice: announcer }); show.begin = begin; $('stage').classList.add('show');
 }
-const theatre = { scene, camera, rink, goalie, skater, puck, ring, wardrobe };
+const theatre = { scene, camera, rink, goalie, skater, puck, ring, wardrobe, stage: new ShowLights(scene) };
 /** The intro is over, or someone wants to get on with it. */
 function leaveIntro() { if (show.leaving) return; const { begin } = show; show.leaving = true; wipe(begin); }
 function endShow() { if (!show) return; announcer.hush(); show.end(); show = null; $('stage').classList.remove('show'); tarpView(); }

@@ -21,8 +21,11 @@ function skin(m) {
 }
 
 /** The teammate who stands in front of the net on point shots. */
-export async function loadSkater() {
-  const { scene } = await new GLTFLoader().loadAsync('assets/skater.glb');
+export const loadSkater = () => loadPerson('skater');
+/** More heads for him; see Wardrobe. */
+export const loadFaces = () => loadPerson('faces');
+async function loadPerson(file) {
+  const { scene } = await new GLTFLoader().loadAsync(`assets/${file}.glb`);
   scene.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = !o.material.transparent; if (/Skin$/.test(o.material.name)) skin(o.material); } });
   return scene;
 }

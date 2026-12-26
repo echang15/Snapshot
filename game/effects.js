@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { G, PUCK } from './sim.js';
 import { LOGO } from './boards.js';
 
-const MAX = 900, GHOSTS = 12;
+const MAX = 2400, GHOSTS = 12;
 
 function puckMesh() {
   const mark = document.createElement('canvas'); mark.width = mark.height = 256; const g = mark.getContext('2d');
@@ -28,13 +28,13 @@ export class Effects {
     this.points.frustumCulled = false; scene.add(this.points);
   }
 
-  /** Throws up n bits of ice from (x, y, z), mostly along (vx, vy, vz), in room coordinates. */
-  spray([x, y, z], [vx, vy, vz], n, spread = 1, wide = 0.05) {
+  /** Throws up n bits of ice from (x, y, z), mostly along (vx, vy, vz), in room coordinates. mist: how much of it is fine snow. */
+  spray([x, y, z], [vx, vy, vz], n, spread = 1, wide = 0.05, mist = 0.15) {
     const r = () => Math.random() + Math.random() - 1;
     for (let j = 0; j < n; j++) {
       const i = this.next = (this.next + 1) % MAX, k = 0.3 + Math.random();
       this.pos.set([x + r() * wide, y + Math.random() * 0.03, z + r() * wide], i * 3); this.vel.set([vx * k + r() * spread, vy * k + Math.random() * spread * 0.7, vz * k + r() * spread], i * 3);
-      this.life[i] = this.left[i] = 0.35 + Math.random() * 0.5; this.look[i * 2] = Math.random() < 0.15 ? 0.05 + Math.random() * 0.06 : 0.004 + Math.random() * 0.008; // a little mist among the chips
+      this.life[i] = this.left[i] = 0.35 + Math.random() * 0.5; this.look[i * 2] = Math.random() < mist ? (0.05 + Math.random() * 0.06) * (mist > 0.2 ? 2.4 : 1) : 0.004 + Math.random() * 0.008; // a little mist among the chips
     }
   }
 
@@ -47,7 +47,7 @@ export class Effects {
       this.vel[j] *= drag; this.vel[j + 1] = this.vel[j + 1] * drag - G * dt * (mist ? 0.15 : 1); this.vel[j + 2] *= drag;
       for (let c = 0; c < 3; c++) this.pos[j + c] += this.vel[j + c] * dt;
       if (this.pos[j + 1] < 0.004) { this.pos[j + 1] = 0.004; this.vel[j] *= 0.5; this.vel[j + 1] = 0; this.vel[j + 2] *= 0.5; }
-      this.look[i * 2 + 1] = Math.max(0, this.left[i] / this.life[i]) * (mist ? 0.10 : 0.85);
+      this.look[i * 2 + 1] = Math.max(0, this.left[i] / this.life[i]) * (mist ? 0.12 : 0.85);
     }
     this.geo.attributes.position.needsUpdate = this.geo.attributes.look.needsUpdate = true;
     this.ghosts.forEach((m, i) => { const p = this.puck.visible && where ? where((i + 1) * 0.0012) : null; m.visible = !!p; if (p) m.position.set(p.x, p.y, p.z); });

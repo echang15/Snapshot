@@ -266,7 +266,8 @@ press **set it from this picture** (also with the filter off). The fit is kept i
 | `game/assets/knights.png` | The team logo, used on the sweaters, gear, boards, puck and score panels |
 | `game/effects.js` | Puck, its motion blur, and ice spray |
 | `tools/build_goalie.py` | Builds the goalie and the teammate. Edit its colours to match your team |
-| `tools/prepare_head.py`, `tools/head/` | The two realistic faces, made from public-domain MakeHuman models. They depict nobody in particular |
+| `tools/prepare_head.py`, `tools/head/` | The five realistic faces, made from public-domain MakeHuman models. They depict nobody in particular |
+| `tools/build_fabric.py` | Makes the knit, folds and leather grain on the skaters' gear |
 | `tools/check_outline.cjs` | Checks that the visible goalie matches the scoring |
 | `game/players.js`, `snapshot/players.py` | Players screen; saved shots and records |
 | `snapshot/geometry.py` | Lens correction and camera position |

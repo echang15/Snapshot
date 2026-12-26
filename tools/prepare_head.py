@@ -3,7 +3,7 @@
 Only needed to change their features. The source is MakeHuman's public-domain (CC0) model, not a scan of a
 particular person: https://github.com/makehumancommunity/makehuman and its "system assets" pack, unzipped.
 
-    python tools/prepare_head.py <folder with base.obj, high-poly.obj/.mhclo and targets in t/> <system assets .zip>
+    python tools/prepare_head.py <folder with base.obj, high-poly.obj/.mhclo and targets in t/> <system assets .zip> [names, or all of them]
 """
 import io
 import sys
@@ -22,6 +22,12 @@ HEADS = {  # features, skin, eyebrows, eyes
                "skins/middleage_caucasian_male/middleage_lightskinned_male_diffuse.png", "eyebrow001", "blue"),
     "teammate": ({"caucasian-male-young": 0.85, "caucasian-male-old": 0.15, "head-oval": 0.4, "chin-prominent-incr": 0.4, "nose-width2-incr": 0.35, **FOCUS},
                  "skins/young_caucasian_male2/young_lightskinned_male_diffuse2.png", "eyebrow010", "brown"),
+    "captain": ({"caucasian-male-young": 0.35, "caucasian-male-old": 0.65, "head-rectangular": 0.6, "chin-width-incr": 0.6, "chin-cleft-incr": 0.5, "nose-scale-vert-incr": 0.5, "nose-hump-incr": 0.6, **FOCUS},
+                "skins/young_caucasian_male/young_lightskinned_male_diffuse.png", "eyebrow006", "green"),
+    "rookie": ({"african-male-young": 1.0, "head-oval": 0.5, "chin-prominent-incr": 0.2, "eyebrows-left-down": 0.3, "eyebrows-right-down": 0.3},
+               "skins/young_african_male/young_darkskinned_male_diffuse.png", "eyebrow003", "brown"),
+    "veteran": ({"asian-male-young": 0.55, "asian-male-old": 0.45, "head-square": 0.5, "chin-width-incr": 0.3, "eyebrows-left-down": 0.4, "eyebrows-right-down": 0.4, "mouth-compression": 0.2},
+                "skins/middleage_asian_male/middleage_lightskinned_male_diffuse2.png", "eyebrow009", "brownlight"),
 }
 
 
@@ -75,6 +81,8 @@ _, eye_uv, eye_faces = read_obj((SRC / "high-poly.obj").read_text())
 eye_faces = [f for f in eye_faces if not (np.mean([eye_uv[t] for _, t in f], 0) * [1, -1] + [0, 0.16] > [0.84, 0]).all()]  # not the clear outer layer
 
 for name, (features, skin, brow, eye) in HEADS.items():
+    if sys.argv[3:] and name not in sys.argv[3:]:
+        continue
     v = base.copy()
     for target, weight in features.items():
         for line in (SRC / "t" / f"{target}.target").read_text().splitlines():

@@ -1,5 +1,5 @@
 // What the match intro says about two players, and how each one's avatar looks. No drawing, so it can be unit-tested.
-export const FACES = 2, SKINS = 5; // the colours are in avatar.js
+export const FACES = 5, SKINS = 5; // the colours are in avatar.js
 export const VISORS = { clear: 'Clear', smoke: 'Smoke', gold: 'Gold', none: 'None' };
 const NUMBERS = [9, 19, 87, 4, 71, 16, 91, 27, 88, 11];
 
