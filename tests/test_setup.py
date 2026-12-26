@@ -226,3 +226,29 @@ def test_the_stick_camera_from_setup_to_play(rig):
         s = await call("PATCH", "", {"pad_ft.width": 8})
         assert s["cameras"]["stick"]["calibrated"] == "stale"
     drive(cfg, steps)
+
+
+def test_the_monitor_sees_what_the_game_shows(rig):
+    cfg, _ = rig
+
+    async def main():
+        hub = Hub("mouse")
+        async with TestClient(TestServer(make_app(cfg, hub, Tracking(cfg, hub), Store(":memory:")))) as c:
+            here = {"Origin": f"http://localhost:{c.port}"}
+            game = await c.ws_connect("/ws", headers=here)
+            monitor = await c.ws_connect("/ws?page=monitor")
+            await heard(game, "hello"), await heard(monitor, "hello")
+            await game.send_json({"type": "onair", "state": {"mode": "timed"}})
+            assert (await heard(monitor, "onair"))["state"] == {"mode": "timed"}
+            late = await c.ws_connect("/ws?page=monitor")  # one opened later is told straight away
+            assert (await heard(late, "onair"))["state"] == {"mode": "timed"}
+            # Another web site's page, or the monitor itself, can't put things on it.
+            stranger = await c.ws_connect("/ws", headers={"Origin": "http://evil.example"})
+            await stranger.send_json({"type": "onair", "state": {"mode": "fake"}})
+            await monitor.send_json({"type": "onair", "state": {"mode": "fake"}})
+            await stranger.close()
+            assert hub.on_air["state"] == {"mode": "timed"}
+            assert (await c.get("/api/setup")).status == 200 and (await (await c.get("/api/setup")).json())["games"] == 1
+            await game.close()  # the game closes: the monitor goes off the air
+            assert (await heard(monitor, "onair"))["state"] is None
+    asyncio.run(main())

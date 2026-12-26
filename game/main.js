@@ -7,7 +7,7 @@ import { Goalie, loadSkater, loadFaces } from './goalie.js';
 import { gloveOut } from './rig.js';
 import { loadMotion } from './motion.js';
 import { play, setVolume, setTension, soundDelay, unlock, audioRunning } from './audio.js';
-import { Players } from './players.js';
+import { Players, PHOTO } from './players.js';
 import { Replay } from './replay.js';
 import { Report } from './report.js';
 import { reaction, react, Habits } from './moves.js';
@@ -23,6 +23,7 @@ import { ShowLights } from './lights.js';
 import { lookOf, FACES, SKINS, VISORS } from './profile.js';
 import { makePlan, progress, PLAN_SHOTS } from './plans.js';
 import { arrows, command, steer, steerGroups } from './clicker.js';
+import { MODES, roundOf, sessionOf, careerOf, matchOf } from './onair.js';
 
 const $ = (id) => document.getElementById(id);
 const venue = await fetch('/api/venue').then((r) => r.json());
@@ -90,6 +91,7 @@ const habits = new Habits(), guard = new Guard(); // guard: how he plays the puc
 let handling = null; // mouse mode: where Shift and the mouse have put the puck, [x, z]
 let input = 'mouse', noticeTimer; // input: where shots come from, as the server reports it
 let shots = []; // this session's shots, all players; the full history is on the server
+let lastShot = { seq: 0 }; // the result shown last, for the monitor page
 const goalieOf = (player) => { const g = goalies[player?.id ?? 'guest']; return g && dialsOf(g) ? g : 'college'; };
 const level = () => levelFor(goalieOf(players.current));
 const PANELS = { question: null, session: 'w', players: 'p', difficulty: 'g', picture: 'b', report: 'h', matchup: '7', planner: '8', avatar: 'v', align: 'l', go: null }; // panel: the key that closes it again
@@ -353,6 +355,7 @@ function endRound() {
   round.state = 'over';
   const { player, score, goals, shots: n, source } = round, old = player && source === input ? mode === 'plan' ? round.beat : players.best(player, mode) : null;
   const line = mode === 'plan' && player && n ? (old === null ? 'Your mark to beat next week' : score > old ? `You beat last time's ${old}!` : `Last time: ${old}. Try again before Monday`) : !n ? 'No shots taken' : !player ? 'Playing as a guest, so not saved' : score > (old || 0) ? 'New personal best' : `Personal best: ${old || 0}`;
+  round.final = line;
   const key = { timed: 2, shootout: 3, rush: 4, target: 5, quick: 6, plan: 8 }[mode];
   banner(`${mode === 'plan' ? `${score} of ${PLAN_SHOTS}` : `${score} points`}<small>${mode === 'quick' ? `${round.hits} of ${n} on net in time, ${goals} goals` : mode === 'plan' ? round.steps.map((q) => q.label).join(', ') : mode === 'target' ? `${round.hits} of ${n} on target` : `${goals} goals on ${n} shots`}</small><small>${line}</small><small>Next or ${key}: play again &nbsp; N: next player &nbsp; 1: free shoot</small>`);
   if (n) announcer.say(finalScore(score, mode !== 'plan' && !!player && source === input && score > (old || 0)));
@@ -437,8 +440,8 @@ async function find(task) {
 
 // ---- Who's shooting: asked when a session starts
 function card(name, number, picture, on, run) {
-  const b = document.createElement('button'), face = document.createElement(picture ? 'img' : 'i'), label = document.createElement('span'), n = document.createElement('b');
-  if (picture) Object.assign(face, { src: picture, alt: '' }); else face.textContent = number; n.textContent = number; label.append(n, name); b.append(face, label); if (on) b.setAttribute('aria-current', 'true'); b.addEventListener('click', run); return b;
+  picture ||= PHOTO; const b = document.createElement('button'), face = document.createElement('img'), label = document.createElement('span'), n = document.createElement('b');
+  Object.assign(face, { src: picture, alt: '' }); n.textContent = number; label.append(n, name); b.append(face, label); if (on) b.setAttribute('aria-current', 'true'); b.addEventListener('click', run); return b;
 }
 function openSession() { $('session').hidden = false; $('localerror').textContent = ''; $('session').querySelector('.close').textContent = players.current ? `Carry on as ${players.current.name}` : 'Play as a guest'; drawSession(); ($('cards').querySelector('[aria-current]') || $('cards').firstElementChild || $('localname')).focus({ focusVisible: true }); }
 function drawSession() {
@@ -497,6 +500,7 @@ function callGoal(speed) {
 function showResult(text, kind, speed, detail = '') {
   $('detail').textContent = detail;
   $('result').textContent = text; $('result').className = kind; $('speed').textContent = speed ? Math.round(speed / MPH) : '--';
+  lastShot = { text, kind, mph: speed ? Math.round(speed / MPH) : null, detail, seq: lastShot.seq + 1 };
 }
 function notice(text, bad) {
   $('notice').textContent = text; $('notice').className = bad ? 'bad' : ''; $('notice').hidden = false;
@@ -561,9 +565,10 @@ const actions = {
   // Where the browser allows it, Escape is kept for the menu, because some clickers send it. Hold it to leave full screen.
   full: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().then(() => navigator.keyboard?.lock?.(['Escape'])).catch(() => {})),
   export: exportCsv,
+  monitor: () => window.open('/monitor.html', 'snapshot-monitor', 'popup,width=1280,height=720'), // drag it to the second screen, then click it for full screen
   reset: () => { shots = shots.filter((q) => q.player !== players.current?.id); drawStats(); showResult('Ready', '', null); },
 };
-const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', c: 'setup', b: 'picture', v: 'avatar', l: 'align', w: 'session', h: 'report', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next', m: 'mute', k: 'announcer', '-': 'quieter', '=': 'louder', '+': 'louder' };
+const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', c: 'setup', b: 'picture', v: 'avatar', l: 'align', w: 'session', h: 'report', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', o: 'monitor', e: 'export', r: 'reset', p: 'players', n: 'next', m: 'mute', k: 'announcer', '-': 'quieter', '=': 'louder', '+': 'louder' };
 const ALWAYS = ['mute', 'louder', 'quieter', 'full'];
 addEventListener('keydown', (e) => { const wasSilent = !audioRunning(); unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (finding) { if (e.key === 'Escape' || command(e)) { e.preventDefault(); finding = null; } return; }
@@ -595,7 +600,7 @@ const MENU = {
   Play: [['free', 'Free shoot'], ['timed', '60 seconds'], ['shootout', 'Shootout'], ['rush', 'Rush'], ['match', 'Match']],
   Practice: [['target', 'Targets'], ['quick', 'Quick release'], ['plan', 'Weekly plan'], ['report', 'My shots']],
   Player: [['session', 'Who\'s shooting'], ['next', 'Next player'], ['players', 'Players and records'], ['avatar', 'Avatar'], ['spot', () => `From: ${SPOTS[settings.spot].label}`], ['level', () => `Goalie: ${level().label}`]],
-  Settings: [['align', 'Line up picture'], ['mute', () => $('sound').textContent], ['announcer', () => `Announcer: ${announcerName()}`], ['picture', 'Picture'], ['full', 'Full screen'], ['setup', 'Cameras and setup'], ['export', 'Export shots'], ['reset', 'Clear session stats']],
+  Settings: [['align', 'Line up picture'], ['mute', () => $('sound').textContent], ['announcer', () => `Announcer: ${announcerName()}`], ['picture', 'Picture'], ['full', 'Full screen'], ['monitor', 'TV monitor'], ['setup', 'Cameras and setup'], ['export', 'Export shots'], ['reset', 'Clear session stats']],
 };
 const STAYS = ['next', 'spot', 'mute', 'announcer', 'full'];
 function openGo() { $('go').hidden = false; drawGo(); $('gotop').firstElementChild.focus({ focusVisible: true }); }
@@ -685,8 +690,25 @@ function startLaunchIntro() {
 
 /** Fills the picture with the calibration pattern while setup looks for it. */
 function showPattern(what) { for (const [id, when] of [['pattern', 'pattern'], ['whole', 'whole']]) { const p = $(id); if (what === when && !p.src.endsWith('.png')) p.src = '/api/pattern.png'; p.hidden = what !== when; } }
+// ---- The monitor page (monitor.html): what is happening, sent a few times a second when it changes
+let wire = null, aired = '', airedAt = 0;
+function onAir() {
+  const p = players.current;
+  return {
+    player: { id: p?.id ?? null, name: p?.name ?? 'Guest', number: p ? lookOf(p).number : null, picture: p?.picture || PHOTO, level: level().label, where: $('where').textContent },
+    mode, modeLabel: match ? GAMES[match.game].label : MODES[mode], source: input, replay: !!replay, intro: !!show,
+    round: roundOf(round, mode, { timed: ROUND, planShots: PLAN_SHOTS }), match: matchOf(match, match && GAMES[match.game].label),
+    last: lastShot, session: sessionOf(mine()), career: careerOf(p, (m) => players.best(p, m)), net: { halfW: NET.halfW, h: NET.h },
+  };
+}
+function sendOnAir(now) {
+  if (wire?.readyState !== WebSocket.OPEN || now - airedAt < 200) return;
+  airedAt = now; const text = JSON.stringify({ type: 'onair', state: onAir() });
+  if (text !== aired) { aired = text; wire.send(text); }
+}
 function connect() {
-  const ws = new WebSocket(`ws://${location.host}/ws`), link = $('link');
+  const ws = wire = new WebSocket(`ws://${location.host}/ws`), link = $('link');
+  ws.onopen = () => { aired = ''; };
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
     if (m.type === 'hello') { showPattern(m.show); const was = input; handling = null; input = m.source === 'cameras' ? 'camera' : m.source; if (was !== input) leaveRound(); players.load(input).then(() => { playersReady = true; maybeOpenSession(); }); link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release. Shift + move: stickhandle', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
@@ -712,7 +734,7 @@ renderer.setAnimationLoop((now) => {
   if (took < 250) fps += (1000 / took - fps) * 0.05;
   if (show) {
     show.frame(dt); if (show.done) leaveIntro();
-    setTension(0.6); tv.goal = 0; effects.update(dt, renderer.domElement.height, null); rink.update(now / 1000, dt); tv.render(now / 1000, show.focus); return;
+    setTension(0.6); tv.goal = 0; effects.update(dt, renderer.domElement.height, null); rink.update(now / 1000, dt); tv.render(now / 1000, show.focus); sendOnAir(now); return;
   }
   if (replay) { replay.tick(dt); if (replay.done) endReplay(); } else tickRound(dt);
   if (charge !== null) $('power').firstElementChild.style.width = (power() - 30) / 0.6 + '%';
@@ -769,4 +791,5 @@ renderer.setAnimationLoop((now) => {
   if (signal) $('aim').textContent = signal === 'go' ? 'Shoot!' : 'Get set'; else if (ring.visible) $('aim').textContent = `${match ? `${match.current.name} ${match.calling ? 'calls' : 'must hit'}: ` : ''}${ZONES[round.target].label}`;
   setTension(replay ? 0.5 : trip && round.state === 'running' ? Math.max(0, 1 - (place.dist / FT - 19) / 65) : mode === 'timed' && round?.state === 'running' && round.left < 10 ? 1 : 0);
   tv.render(now / 1000, replay ? replay.shoot(camera, place, seen.puck) : place.dist);
+  sendOnAir(now);
 });

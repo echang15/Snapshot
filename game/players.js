@@ -4,6 +4,8 @@ import { levelFor, SPOTS, RUSHES } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+/** The picture of anyone without one of their own on the roster. */
+export const PHOTO = 'assets/player.jpg';
 const setupName = (b) => `${levelFor(b.goalie).label}, ${SPOTS[b.spot].label.toLowerCase()}`;
 
 async function api(method, path, body) {
@@ -22,7 +24,7 @@ export class Players {
   }
 
   /** Adds what the roster knows about a player: their picture and number. */
-  know(p) { const m = p.roster && this.team.find((q) => q.slug === p.roster); return m ? { ...p, picture: m.picture, number: m.number } : p; }
+  know(p) { const m = p.roster && this.team.find((q) => q.slug === p.roster); return m ? { ...p, picture: m.picture || PHOTO, number: m.number } : { ...p, picture: PHOTO }; }
   /** Those on the roster who haven't played on this computer yet. */
   get waiting() { return this.team.filter((m) => !this.list.some((p) => p.roster === m.slug)); }
 
@@ -56,7 +58,7 @@ export class Players {
     const changed = player?.id !== this.current?.id;
     this.current = player;
     localStorage.setItem('snapshot.player', player?.id ?? '');
-    $('player').textContent = player ? player.name : 'Guest'; $('left').classList.toggle('pictured', !!player?.picture); $('left').style.setProperty('--who', player?.picture ? `url(${player.picture})` : '');
+    $('player').textContent = player ? player.name : 'Guest'; $('left').classList.add('pictured'); $('left').style.setProperty('--who', `url(${player?.picture || PHOTO})`);
     this.showBests();
     if (changed) this.onChange(player);
   }

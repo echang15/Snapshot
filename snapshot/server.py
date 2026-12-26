@@ -7,7 +7,7 @@ import time
 import webbrowser
 
 import cv2
-from aiohttp import WSCloseCode, web
+from aiohttp import WSCloseCode, WSMsgType, web
 
 from . import calibrate, capture, config, roster
 from .bench import Bench, set_screen, change_settings, settings
@@ -21,14 +21,15 @@ class Hub:
     def __init__(self, source):
         self.source, self.clients, self.loop = source, {}, None  # clients: {connection: which page it is}
         self.showing = None  # "pattern" while the game screen shows the calibration pattern, "whole" when it fills the screen unbent
+        self.on_air = None  # what the game last said is happening, for the monitor page
 
     def send(self, message):
         """Callable from any thread."""
         if self.loop:
             asyncio.run_coroutine_threadsafe(self._broadcast(json.dumps(message)), self.loop)
 
-    async def _broadcast(self, text):
-        for ws in list(self.clients):
+    async def _broadcast(self, text, page=None):
+        for ws in [w for w, p in self.clients.items() if page in (None, p)]:
             try:
                 await ws.send_str(text)
             except ConnectionError:
@@ -49,11 +50,26 @@ class Hub:
     async def connect(self, request):
         ws = web.WebSocketResponse(heartbeat=10)
         await ws.prepare(request)
-        self.clients[ws] = request.query.get("page", "game")
+        page = self.clients[ws] = request.query.get("page", "game")
         await ws.send_json(self.hello())
-        async for _ in ws:  # the game never sends anything; this just waits for it to close
-            pass
+        if page == "monitor" and self.on_air:
+            await ws.send_json(self.on_air)
+        # Only the game says anything: what is on screen, for the monitor. Another web site's page can't pretend to be it.
+        ours = request.headers.get("Origin", "").split("://")[-1].rsplit(":", 1)[0] in ("localhost", "127.0.0.1")
+        async for message in ws:
+            if page != "game" or not ours or message.type != WSMsgType.TEXT:
+                continue
+            try:
+                m = json.loads(message.data)
+            except ValueError:
+                continue
+            if isinstance(m, dict) and m.get("type") == "onair" and isinstance(m.get("state"), dict):
+                self.on_air = m
+                await self._broadcast(message.data, "monitor")
         self.clients.pop(ws, None)
+        if page == "game" and "game" not in self.clients.values():  # the game was closed: the monitor goes off the air
+            self.on_air = None
+            await self._broadcast(json.dumps({"type": "onair", "state": None}), "monitor")
         return ws
 
 

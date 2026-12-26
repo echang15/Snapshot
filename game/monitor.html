@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Knights Snap Shot: Monitor</title>
+<link rel="icon" href="assets/knights.png">
+<link rel="stylesheet" href="monitor.css">
+</head>
+<body>
+<!-- Drawn at 1920 x 1080 and scaled to the window. Click or press F for full screen. -->
+<main id="tv" class="off">
+  <header id="top">
+    <div class="brand"><img src="assets/knights.png" alt=""><span>Knights <b>Snap Shot</b></span></div>
+    <div id="mode"><i></i><span id="modename">Free shoot</span><i></i></div>
+    <div class="bugs"><span id="source"></span><span id="live">Live</span><time id="time"></time></div>
+  </header>
+
+  <section id="shooter" class="card">
+    <h2>Now shooting</h2>
+    <div id="photo"><b id="bignumber"></b><img id="face" alt="" hidden></div>
+    <div id="nameplate">
+      <div id="firstname"></div>
+      <div id="lastname"></div>
+      <div id="number"></div>
+    </div>
+    <dl class="facts"><dt>Goalie</dt><dd id="level"></dd><dt>From</dt><dd id="where"></dd></dl>
+  </section>
+
+  <section id="round" class="card">
+    <h2><span id="roundtitle">This round</span><span id="step"></span></h2>
+    <div id="scoreboard">
+      <div id="count" hidden><small>Get ready</small><b></b></div>
+      <div id="final" hidden>Final</div>
+      <div id="main">
+        <div id="score"><b>0</b><small>pts</small></div>
+        <div id="clock"><b></b><small></small></div>
+      </div>
+      <div id="vs" hidden></div>
+      <div id="tally"></div>
+      <p id="note"></p>
+    </div>
+    <div id="last" aria-live="polite"><span id="lastlabel">Last shot</span><b id="lasttext">Ready</b><span id="lastdetail"></span><span id="lastmph"><b>--</b><small>mph</small></span></div>
+    <svg id="net" viewBox="-12 -12 392 266" role="img" aria-label="Where this session's shots went"></svg>
+  </section>
+
+  <section id="career" class="card">
+    <h2>Career</h2>
+    <div id="stats"></div>
+    <h3>Personal bests <small id="bestnote">at their difficulty, from here</small></h3>
+    <ol id="bests"></ol>
+  </section>
+
+  <footer id="ticker">
+    <div class="label">This session</div>
+    <div id="totals"></div>
+    <div id="recent"></div>
+  </footer>
+
+  <div id="goal" hidden aria-hidden="true"><div class="band"></div><div class="words"><b>Goal!</b><span id="goalwho"></span><span id="goalmph"></span></div></div>
+  <div id="slate"><img src="assets/knights.png" alt=""><b>Knights Snap Shot</b><span id="slatesay">Waiting for the game</span></div>
+</main>
+<script type="module" src="monitor.js"></script>
+</body>
+</html>

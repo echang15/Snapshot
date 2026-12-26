@@ -24,7 +24,7 @@ Press `Esc` for the menu, or move the mouse to the top edge for the things you c
 | Play | `1` free shoot, `2` 60 seconds, `3` shootout, `4` rush, `7` match |
 | Practice | `5` targets, `6` quick release, `8` weekly plan, `H` my shots |
 | Player | `W` who's shooting, `N` next player, `P` players and records, `V` avatar, `S`/`A` next/previous shooting spot, `G` difficulty |
-| Settings | `L` line up the picture, `M` mute, `-`/`+` volume, `K` announcer, `B` picture, `F` full screen, `C` cameras and setup, `E` export every shot as CSV, `R` clear this session's stats |
+| Settings | `L` line up the picture, `M` mute, `-`/`+` volume, `K` announcer, `B` picture, `F` full screen, `O` TV monitor, `C` cameras and setup, `E` export every shot as CSV, `R` clear this session's stats |
 
 `Space` gets on with it: starts a rush early, skips a replay or plays again.
 
@@ -138,6 +138,14 @@ Press `B` to set brightness, contrast, colour and shadow detail at the tarp, wit
 
 If the picture stutters, switch effects off under **Effects** in the same panel: shadows, background blur, contact shadows, glow, ice reflection, crowd, the intro's light show,
 and smooth edges. The panel shows the frame rate as you go; smooth edges, background blur and the light show cost the most. The choice is saved on this computer.
+
+## TV monitor
+
+A second screen can show the shooting like a TV broadcast: who is shooting, the round they're in (score, clock or attempt, goals, streak, the last shot and its speed,
+where this session's shots went) and their career numbers and personal bests. A goal sweeps across it in the team colours. It is laid out for a 1080p screen and scales to any other.
+
+Press `O` in the game, or open `http://localhost:8000/monitor.html` in another window on the same computer. Drag it to the monitor and click it (or press `F`) for full screen.
+It follows the game while the game's window is open and in view; when the game closes it shows the logo until it comes back.
 
 ## Players and records
 
@@ -258,6 +266,7 @@ press **set it from this picture** (also with the filter off). The fit is kept i
 | `game/match.js`, `plans.js` | Rules of the matches; the weekly practice plan |
 | `game/calls.js`, `announcer.js`, `snapshot/voice.py`, `speak.py` | The announcer: what he says, when, and his voice |
 | `game/clicker.js` | Presentation clicker |
+| `game/onair.js`, `monitor.html`, `monitor.js`, `monitor.css` | The TV monitor: what the game sends it, and how it is drawn |
 | `game/setup.html`, `setup.js`, `snapshot/bench.py` | The setup screen, and the server's side of it |
 | `game/moves.js` | The goalie's reactions and habits, which never affect scoring |
 | `game/replay.js` | Slow-motion replays and their cameras |
