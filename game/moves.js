@@ -1,5 +1,6 @@
 // What the goalie does when it no longer matters: reactions once a shot is over, and small habits
 // while he waits. None of this affects scoring: habits never move his pads, and all but fade out once a shot is on its way.
+import { READY } from './sim.js';
 import { withinReach } from './rig.js';
 import { overlay, fade, lengthOf } from './motion.js';
 const smooth = (u) => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
@@ -22,7 +23,7 @@ function reacting(pose, kind, t) {
   const p = { ...pose }, add = (k, x, y) => { p[k] = [p[k][0] + x * w, p[k][1] + y * w]; };
   const rise = (to) => { // gets back to his feet
     const u = smooth((t - 0.7) / 0.8) * to; if (!pose.butterfly) return;
-    for (const [k, x, y] of [['lPadTop', -0.19, 0.70], ['lPadToe', -0.31, 0.13], ['rPadTop', 0.19, 0.70], ['rPadToe', 0.31, 0.13]]) p[k] = [pose[k][0] + (x - pose[k][0]) * u, pose[k][1] + (y - pose[k][1]) * u];
+    for (const [k, x, y] of ['lPadTop', 'lPadToe', 'rPadTop', 'rPadToe'].map((n) => [n, ...READY[n]])) p[k] = [pose[k][0] + (x - pose[k][0]) * u, pose[k][1] + (y - pose[k][1]) * u];
     for (const [k, y] of [['hip', 0.74], ['neck', 1.05], ['head', 1.235]]) p[k] = [p[k][0], p[k][1] + (y - pose[k][1]) * u];
     for (const k of ['butterfly', 'downL', 'downR']) p[k] = pose[k] * (1 - u);
   };

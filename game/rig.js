@@ -52,7 +52,7 @@ export function skeleton(pose) {
   const leg = (top, toe, s, b = pose.butterfly || 0) => ({ // b: how far this leg is down
     down: b,
     top: [top[0], top[1], 0.05], toe: [toe[0], toe[1], 0.05 + 0.05 * (1 - b)],
-    hip: [hip[0] + s * 0.145, pose.hip[1] - 0.02, -0.155], knee: [top[0] - s * 0.01, top[1] - 0.21 * (1 - b), -0.05 - 0.03 * (1 - b)],
+    hip: [hip[0] + s * 0.145, pose.hip[1] - 0.02, -0.155], knee: [top[0] + s * (0.075 * b - 0.005), top[1] - 0.08 * (1 - b) + 0.05 * b, -0.08 - 0.10 * b],
   });
   return { neck, hip, head: [pose.head[0], pose.head[1], 0.05 + lean * 1.2], blocker: arm('blocker', -1), glove: arm('glove', 1),
     left: leg(pose.lPadTop, pose.lPadToe, -1, pose.downL), right: leg(pose.rPadTop, pose.rPadToe, 1, pose.downR) };

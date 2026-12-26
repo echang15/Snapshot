@@ -7,6 +7,7 @@ import { skeleton, gloveOut, gloveTurn, SEWN } from './rig.js';
 
 const FILES = ['padLeft', 'padRight', 'skateLeft', 'skateRight', 'glove', 'blocker', 'stick', 'blade', 'mask', 'pants', 'collar', 'jersey'];
 const SKULL = new THREE.Vector3(0, -0.046, -0.025); // where the skull sits on the spine, from the middle of the mask
+const PAD = [0.90, 0.85, 0.92], THIGH = 1.24;
 const UP = new THREE.Vector3(0, 1, 0), vec = (a) => new THREE.Vector3(...a);
 
 /** Skin lets light through: it carries on past the shadow edge, redder as it goes. */
@@ -54,6 +55,8 @@ export class Goalie {
       if (FILES[i] === 'jersey') { g.jersey = scene; g.group.add(scene); }
       else for (const node of [...scene.children]) { g.part[node.name] = node; g.group.add(node); }
     });
+    // His pads are modelled a little big and his thighs a little thin. SIZE in sim.js has the same proportions.
+    for (const side of ['Left', 'Right']) { g.part['pad' + side].scale.set(...PAD); g.part['thigh' + side].scale.set(THIGH, 1, THIGH); }
     // The head is modelled with a neck fixed to it, which the teammate uses. The goalie's moves by itself.
     const stiff = g.part.mask.getObjectByName('goalieNeck'), neck = stiff.clone(); stiff.visible = false; neck.visible = true;
     neck.geometry = stiff.geometry.clone().translate(-SKULL.x, -SKULL.y, -SKULL.z).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -0.10, -0.02).normalize(), new THREE.Vector3(0, -1, 0)));
