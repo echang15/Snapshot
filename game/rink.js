@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { NET } from './sim.js';
 import { ARENA, HOUSE } from './post.js';
-import { HALF, BACK, CORNER, ADS, paint, wall, along, tiled, LETTERS, boardTexture, glassTexture } from './boards.js';
+import { HALF, BACK, CORNER, ADS, LOGO, paint, wall, along, tiled, LETTERS, boardTexture, glassTexture } from './boards.js';
 import { buildIce, REFLECT } from './ice.js';
 import { buildCrowd } from './crowd.js';
 
@@ -61,6 +61,36 @@ function buildStands() {
   return { group, crowd: crowd.objects, uniforms: crowd.uniforms, update(time, excite) {
     const m = ribbon.material; m.map = excite > 0.15 ? loud : calm; m.map.offset.x = excite > 0.15 ? 0 : time * 0.03; m.color.setScalar(excite > 0.15 ? 1.2 + 1.6 * (Math.sin(time * 18) > 0) : 1.5);
   } };
+}
+
+// Retired numbers, hung from the roof over the stands behind the net: [number, name], left to right.
+const RETIRED = [[7, 'DAKIN'], [11, 'CHANG']];
+const BANNER = { w: 1.3, h: 2.6, bottom: 4.4, out: 6.5, gap: 4.8 }; // metres. out: behind the end boards. gap: between their middles
+
+/** A banner: crest, number and name on green, edged in gold and white, cut to a point at the bottom. */
+function banner(number, name) {
+  const map = paint(512, 1024, (g, w, h) => {
+    const notch = h * 0.9, shape = (inset) => { g.beginPath(); g.moveTo(inset, inset); g.lineTo(w - inset, inset); g.lineTo(w - inset, notch - inset * 0.6); g.lineTo(w / 2, h - inset * 1.6); g.lineTo(inset, notch - inset * 0.6); g.closePath(); };
+    shape(0); g.fillStyle = '#feb81c'; g.fill(); shape(16); g.fillStyle = '#ffffff'; g.fill(); shape(28);
+    const v = g.createLinearGradient(0, 0, w, 0); v.addColorStop(0, '#034f2a'); v.addColorStop(0.5, '#077a42'); v.addColorStop(1, '#034f2a'); g.fillStyle = v; g.fill();
+    const s = w * 0.46; g.drawImage(LOGO, (w - s) / 2, h * 0.07, s, s * LOGO.height / LOGO.width);
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    g.font = `italic 800 ${h * 0.36}px ${LETTERS}`; g.lineWidth = 22; g.strokeStyle = '#feb81c'; g.strokeText(number, w / 2, h * 0.66); g.fillStyle = '#ffffff'; g.fillText(number, w / 2, h * 0.66);
+    g.font = `italic 800 ${h * 0.1}px ${LETTERS}`; g.fillStyle = '#feb81c'; g.fillText(name, w / 2, h * 0.79, w * 0.8);
+  });
+  map.generateMipmaps = true; map.minFilter = THREE.LinearMipmapLinearFilter;
+  const { w, h, bottom } = BANNER, cloth = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map, color: new THREE.Color(0xffffff).multiplyScalar(0.85), alphaTest: 0.5, side: THREE.DoubleSide }));
+  cloth.position.y = bottom + h / 2;
+  const iron = new THREE.MeshBasicMaterial({ color: 0x15181d }), rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, w + 0.16, 8), iron); rod.rotation.z = Math.PI / 2; rod.position.y = bottom + h + 0.02;
+  const group = new THREE.Group(); group.add(cloth, rod);
+  for (const sx of [-1, 1]) { const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 16, 4), iron); wire.position.set(sx * w * 0.42, bottom + h + 8, 0); group.add(wire); } // up into the dark roof
+  return group;
+}
+
+function buildBanners() {
+  const group = new THREE.Group(), z = BACK - BANNER.out;
+  RETIRED.forEach(([number, name], i) => { const b = banner(number, name); b.position.set((i - (RETIRED.length - 1) / 2) * BANNER.gap, 0, z); group.add(b); });
+  return group;
 }
 
 /** The cage: posts and crossbar, the white base, and twine that gives when a puck hits it. */
@@ -124,7 +154,7 @@ export function buildRink(scene, renderer) {
 
   // Everything behind the play.
   const arena = new THREE.Group(), std = (color, roughness = 0.5, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness }); rink.add(arena);
-  const stands = buildStands(); arena.add(stands.group);
+  const stands = buildStands(); arena.add(stands.group, buildBanners());
   arena.add(wall(0, 0.2, 0, 1.12, ADS, new THREE.MeshPhysicalMaterial({ map: boardTexture(), roughness: 0.4, clearcoat: 0.6, clearcoatRoughness: 0.12 })));
   arena.add(wall(-0.012, 0, -0.012, 0.2, 1, std(0xb8860f, 0.45)), wall(-0.02, 1.10, -0.02, 1.16, 1, std(0x06502b, 0.35)), wall(-0.02, 1.16, 0.12, 1.16, 1, std(0x0a6a3a, 0.35)), wall(0.13, 1.16, 0.6, 0.25, 1, std(0x07090d)));
   const pane = wall(0.06, 1.16, 0.06, 3.5, 2.44, new THREE.MeshBasicMaterial({ map: glassTexture(), color: new THREE.Color(0.55, 0.62, 0.7), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); pane.renderOrder = 2; arena.add(pane);
