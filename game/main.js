@@ -85,7 +85,7 @@ let spotLayout, stance, live = null, trip = null, // trip: the current skate tow
   lamp = 0, bannerTimer;
 const padSpot = new THREE.Vector3(venue.puckX, 0, venue.puckToTarp); // where the real puck waits
 const onStick = () => (!live && guard.puck && guard.now - guard.puck.t < 0.4 ? new THREE.Vector3(guard.puck.x, 0, guard.puck.z) : padSpot); // what he looks at
-let easeFrom = null, easeT = 0, shownPose = null, wasDown = 0, waited = 0;
+let easeFrom = null, easeT = 0, shownPose = null, wasDownL = 0, wasDownR = 0, waited = 0;
 let replay = null, wipeTimer, covered = false; // replay: the goal being shown again
 let show = null; // the match intro or the avatar fitting, while it has the arena
 await loadMotion();
@@ -296,7 +296,7 @@ function tickTrip(dt) {
     if (live?.done || trip.t > trip.run.end) trip.pace = Math.max(0, trip.pace - dt * 1.8); // glide to a stop
     trip.t = Math.min(trip.t + dt * trip.pace, Math.max(trip.t, trip.run.end + 0.25));
   }
-  if (!live && trip.t < trip.run.end && (trip.stride -= dt) < 0) { trip.stride = 0.38; play('stride'); }
+  if (!live && trip.t < trip.run.end && (trip.stride -= dt) < 0) { const ramp = Math.min(1, trip.t / 1.6); trip.stride = (0.31 + 0.13 * ramp) / Math.max(0.6, level().pace); play('stride'); }
   // Allow for a puck that left the stick in time but hasn't been reported yet.
   trip.over = !live && trip.t >= trip.run.end ? (trip.over || 0) + dt : 0;
   if (trip.over > 0.9 && !trip.missed) { trip.missed = true; round.streak = 0; showResult('No shot', 'none', null); }
@@ -886,18 +886,22 @@ renderer.setAnimationLoop((now) => {
   let pose = poseAt(live?.plan, stanceNow(), live ? Math.max(0, before) : 0, place.spread);
   if (easeFrom && !live && easeT < 0.6) { // skate back to the set position
     easeT += dt; const u = Math.min(1, easeT / 0.6), e = u * u * (3 - 2 * u), out = {};
-    for (const k in pose) out[k] = Array.isArray(pose[k]) ? pose[k].map((v, i) => easeFrom[k][i] + (v - easeFrom[k][i]) * e) : easeFrom[k] + (pose[k] - easeFrom[k]) * e;
+    for (const k in pose) { const from = easeFrom[k] ?? pose[k]; out[k] = Array.isArray(pose[k]) ? pose[k].map((v, i) => from[i] + (v - from[i]) * e) : from + (pose[k] - from) * e; }
     pose = out;
   }
   if (decided) {
-    pose = react(pose, live.reaction, at - live.outcome.t);
+    pose = react(pose, live.reaction, at - live.outcome.t, live.outcome);
     if (live.reaction === 'slam' && !live.slammed && at > live.outcome.t + 0.85) { live.slammed = true; play('stick'); }
   }
   shownPose = pose;
   waited = live || trip || guard.busy || paused() || easeT < 0.6 && easeFrom ? 0 : waited + dt;
   pose = habits.apply(pose, waited, replay ? step : dt, !!live && !decided, () => play('stick', { gain: 0.35 }));
-  if (pose.butterfly > 0.55 && wasDown <= 0.55) for (const s of [-1, 1]) effects.spray([place.goalieX + pose.x + s * 0.5 * pose.size, 0.02, place.goalieZ + 0.12], [s * 1.5, 0.9, 0.7], 55, 0.9, 0.22), s > 0 && play('stop', { gain: 0.8, rate: replay ? 0.5 : 1 }); // his pads hit the ice
-  wasDown = pose.butterfly;
+  const hitL = pose.downL > 0.55 && wasDownL <= 0.55, hitR = pose.downR > 0.55 && wasDownR <= 0.55;
+  if (hitL || hitR) {
+    for (const [hit, s] of [[hitL, -1], [hitR, 1]]) if (hit) effects.spray([place.goalieX + pose.x + s * 0.5 * pose.size, 0.02, place.goalieZ + 0.12], [s * 1.5, 0.9, 0.7], 55, 0.9, 0.22);
+    play('stop', { gain: hitL && hitR ? 0.8 : 0.6, rate: replay ? 0.5 : 1 });
+  }
+  wasDownL = pose.downL; wasDownR = pose.downR;
   if (live) {
     const p = seen ? { ...toRoomPoint(place, seen.puck) } : puckInRoom(live, place, pose); puck.position.set(p.x, p.y, p.z);
     // Until a real puck reaches the tarp plane there is nothing virtual to draw.

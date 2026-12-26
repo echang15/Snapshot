@@ -7,7 +7,7 @@ export const SHOULDER = 0.225, REACH = 0.64; // half the width between his shoul
 
 /** The nearest point to p that a hand can get to: as far as his arm is long. */
 export function withinReach(hand, pose, p) {
-  const shoulder = [pose.neck[0] + (hand === 'glove' ? SHOULDER : -SHOULDER), pose.neck[1] - 0.06];
+  const s = hand === 'glove' ? 1 : -1, shoulder = [pose.neck[0] + s * SHOULDER * Math.cos(pose.twist || 0), pose.neck[1] - 0.06];
   for (let i = 0; i < 6; i++) { // the glove turns as it moves, which moves his wrist, so it takes a few goes
     const w = hand === 'glove' ? gloveHand({ ...pose, glove: p }) : p, dx = w[0] - shoulder[0], dy = w[1] - shoulder[1], d = Math.hypot(dx, dy);
     if (d <= REACH + 1e-4) break;
@@ -16,11 +16,22 @@ export function withinReach(hand, pose, p) {
   return p;
 }
 
-/** How far he holds the glove out in front of him, m: more when he catches close to his body, so it clears his chest, but never past his arm's length. */
+/** How far he holds the glove out in front of him, m: more when he catches close to his body or punches out for a catch, never past his arm's length. */
 export function gloveOut(pose) {
   const [x, y] = gloveHand(pose), [nx, ny] = pose.neck, near = Math.min(1, Math.max(0, (0.48 - Math.abs(pose.glove[0] - nx)) / 0.14));
-  const room = Math.sqrt(Math.max(0, ((UPPER + FORE) * 0.99) ** 2 - (x - nx - SHOULDER) ** 2 - (y - ny + 0.06) ** 2));
-  return Math.max(0.085, Math.min(0.085 + 0.15 * near, room));
+  const turn = pose.twist || 0, lean = pose.forward || 0, sx = nx + SHOULDER * Math.cos(turn), sz = lean - 0.035 - SHOULDER * Math.sin(turn);
+  const span = Math.sqrt(Math.max(0, ((UPPER + FORE) * 0.99) ** 2 - (x - sx) ** 2 - (y - ny + 0.06) ** 2));
+  const want = Math.max(0.03, 0.085 + 0.15 * near + (pose.glovePunch || 0));
+  return Math.max(sz + 0.035 - span, Math.min(want, sz + 0.035 + span));
+}
+
+/** How far he holds the blocker out in front of him, m: punches out to meet and deflect shots, recoils on contact, never past his arm's length. */
+export function blockerOut(pose) {
+  const [x, y] = pose.blocker, [nx, ny] = pose.neck, turn = pose.twist || 0, lean = pose.forward || 0;
+  const sx = nx - SHOULDER * Math.cos(turn), sz = lean - 0.035 + SHOULDER * Math.sin(turn);
+  const span = Math.sqrt(Math.max(0, ((UPPER + FORE) * 0.99) ** 2 - (x - sx) ** 2 - (y - ny + 0.06) ** 2));
+  const want = Math.max(0.03, 0.085 + (pose.blockerPunch || 0));
+  return Math.max(sz + 0.035 - span, Math.min(want, sz + 0.035 + span));
 }
 
 /** How far the glove is turned in the plane of the net. In his stance the cuff points up his forearm to the elbow, with the
@@ -37,10 +48,12 @@ function cuffAngle(pose) {
 }
 
 export function skeleton(pose) {
-  // twist: his chest turned, forward: leaning toward the shooter. Only for show, so sim.js never sets them.
+  // twist: his chest turned, forward: leaning toward the shooter. Only for show, so sim.js never shifts his 2D outline with them.
   const turn = pose.twist || 0, lean = pose.forward || 0, neck = [pose.neck[0], pose.neck[1], lean], hip = [pose.hip[0], pose.hip[1], -0.13];
   const arm = (hand, s) => {
-    const sh = [neck[0] + s * SHOULDER * Math.cos(turn), pose.neck[1] - 0.06, lean - 0.035 - s * SHOULDER * Math.sin(turn)], h = [...(hand === 'glove' ? pose.wrist || gloveHand(pose) : pose[hand]), hand === 'glove' ? gloveOut(pose) - 0.035 : 0.05];
+    const sh = [neck[0] + s * SHOULDER * Math.cos(turn), pose.neck[1] - 0.06, lean - 0.035 - s * SHOULDER * Math.sin(turn)];
+    const z = hand === 'glove' ? gloveOut(pose) - 0.035 : blockerOut(pose) - 0.035;
+    const h = [...(hand === 'glove' ? pose.wrist || gloveHand(pose) : pose[hand]), z];
     const d = h.map((v, i) => v - sh[i]), len = Math.hypot(...d), reach = Math.min(len, (UPPER + FORE) * 0.995);
     const wrist = sh.map((v, i) => v + d[i] / len * reach);
     // Elbow: out to the side, a little down and back, at the distance the arm bones allow.

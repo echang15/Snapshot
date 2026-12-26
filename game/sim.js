@@ -135,10 +135,10 @@ export function makeRush(kind, venue, level, rng = Math.random, side = null) {
   const [slow, fast] = (kind === 'shootout' ? [11, 20] : [19, 24]).map((v) => v * FT * level.pace);
   const skated = (t) => { const T = 1.6, u = Math.min(t, T); return slow * t + (fast - slow) * (u * u / (2 * T) + Math.max(0, t - T)); };
   const me = (t) => {
-    const out = way[0][0] - skated(Math.max(0, t));
+    const d = skated(Math.max(0, t)), out = way[0][0] - d;
     let i = 0; while (i < way.length - 2 && out < way[i + 1][0]) i++;
     const [a, b] = [way[i], way[i + 1]], u = clamp((a[0] - out) / (a[0] - b[0]), 0, 1);
-    return [a[1] + (b[1] - a[1]) * smooth(u) + Math.sin(t * 9) * 0.05, Math.max(out, 1)]; // the sway of each stride
+    return [a[1] + (b[1] - a[1]) * smooth(u) + Math.sin(d * 1.15) * 0.055, Math.max(out, 1)]; // the sway of each stride
   };
   // He starts well out to cut down the angle, then backs in as you close.
   const him = (t) => {
@@ -270,29 +270,68 @@ export function poseAt(plan, stance, t, spread = 0) {
   const level = plan?.level;
   const dt = plan ? Math.max(0, t - (plan.react ?? level.react)) : 0;
   const fell = clamp((stance.down || 0) + (stance.falling && plan ? t / level.drop : 0), 0, 1); // he may be down already, on a fake
-  const u = smooth(fell + (plan?.drop ? dt / level.drop : 0));
-  const pose = {}, down = plan?.drop ? downPose(plan.style, plan.side) : BUTTERFLY, w = (stance.wide || 0) * (1 - u);
-  for (const k in READY) pose[k] = mix2(READY[k], down[k], u);
-  pose.downL = pose.downR = u; if (plan?.style === 'half' && plan.drop) pose[plan.side > 0 ? 'downL' : 'downR'] = u * 0.12;
+  const raw = clamp(fell + (plan?.drop ? dt / level.drop : 0), 0, 1), u = smooth(raw);
+  // Real butterfly drop is staged: knees drive down first, toes flare wide into the seal, torso stays tall slightly longer.
+  const uKnee = smooth(raw), uFlare = smooth(Math.max(0, (raw - 0.16) / 0.84));
+  const uHip = smooth(Math.min(1, raw * 1.02)), uTorso = smooth(Math.max(0, (raw - 0.08) / 0.92)), uHands = smooth(Math.max(0, (raw - 0.05) / 0.95));
+  const uKick = smooth(Math.min(1, raw * 1.08));
+  const style = plan?.drop ? plan.style : 'butterfly', side = plan?.side || 1;
+  const pose = {}, down = plan?.drop ? downPose(style, side) : BUTTERFLY, w = (stance.wide || 0) * (1 - u);
+  const stage = (k) => {
+    if (k === 'lPadTop' || k === 'rPadTop') return uKnee;
+    if (k === 'lPadToe') return style === 'kick' && side < 0 ? uKick : uFlare;
+    if (k === 'rPadToe') return style === 'kick' && side > 0 ? uKick : uFlare;
+    if (k === 'hip') return uHip;
+    if (k === 'neck' || k === 'head') return uTorso;
+    if (k === 'glove' || k === 'blocker') return uHands;
+    return u;
+  };
+  for (const k in READY) pose[k] = mix2(READY[k], down[k], stage(k));
+  // Subtle five-hole knee pinch as the knees drive down toward the ice.
+  const pinch = Math.sin(uKnee * Math.PI) * (1 - fell);
+  if (pinch > 1e-4) {
+    if (style !== 'half' || side < 0) pose.lPadTop[0] += 0.016 * pinch;
+    if (style !== 'half' || side > 0) pose.rPadTop[0] -= 0.016 * pinch;
+  }
+  pose.downL = pose.downR = u;
+  if (style === 'half' && plan?.drop) pose[side > 0 ? 'downL' : 'downR'] = u * 0.14;
   pose.lPadToe[0] -= 0.035 * w; pose.rPadToe[0] += 0.035 * w; for (const k of ['hip', 'neck', 'head']) pose[k][1] -= 0.02 * w;
   if (spread) for (const [k, dx, dy] of [['lPadTop', -0.05, -0.03], ['lPadToe', -0.13, 0], ['rPadTop', 0.05, -0.03], ['rPadToe', 0.13, 0], ['hip', 0, -0.04], ['neck', 0, -0.04], ['head', 0, -0.04], ['bladeA', -0.07, 0.03], ['bladeB', -0.07, 0.03]]) {
     pose[k][0] += dx * spread * (1 - u); pose[k][1] += dy * spread * (1 - u);
   }
   pose.glove[1] += stance.gloveY;
   pose.blocker[1] += stance.blockerY;
-  let x = stance.x;
+  let x = stance.x, twist = 0, forward = 0, glovePunch = 0, blockerPunch = 0, blockerTilt = 0;
   if (plan) {
     x += coast(stance, t);
     const push = Math.min(Math.abs(plan.shift), level.slide * (1 - 0.4 * fell) * dt * smooth(dt / 0.15));
     x += Math.sign(plan.shift) * push;
+    if (plan.drop) {
+      // Weight drives forward over his knees as he drops; kick/half styles turn slightly into the push.
+      forward = 0.035 * uKnee;
+      if (style === 'kick' || style === 'half') twist -= side * 0.14 * uKnee;
+    }
     if (plan.hand) {
-      const from = pose[plan.hand], lean = clamp((plan.read[0] - x) / level.size * 0.16, -0.09, 0.09) * smooth(dt * level.hand / 0.6);
-      pose.hip[0] += lean * 0.3; pose.neck[0] += lean; pose.head[0] += lean * 1.4; // he leans into it
+      const from = pose[plan.hand], engage = smooth(dt * level.hand / 0.6);
+      const lean = clamp((plan.read[0] - x) / level.size * 0.16, -0.09, 0.09) * engage;
+      pose.hip[0] += lean * 0.30; pose.neck[0] += lean; pose.head[0] += lean * 1.4; // he leans into it
       const to = withinReach(plan.hand, pose, [(plan.read[0] - x) / level.size, plan.read[1] / level.size]);
       const d = Math.hypot(to[0] - from[0], to[1] - from[1]);
-      if (d > 1e-6) pose[plan.hand] = mix2(from, to, Math.min(1, level.hand * dt / d));
+      if (d > 1e-6) {
+        const lin = Math.min(1, level.hand * dt / d), move = mix(lin, smooth(lin), 0.25);
+        pose[plan.hand] = mix2(from, to, move);
+        // Natural forearm sweep arc on high glove reaches.
+        if (plan.hand === 'glove') pose.glove[0] += Math.sin(move * Math.PI) * 0.016 * clamp((to[1] - from[1]) / 0.35, 0, 1);
+      }
+      const reach = clamp(d / 0.45, 0.35, 1);
+      if (plan.hand === 'glove') {
+        twist -= 0.22 * engage * reach; forward = Math.max(forward, 0.045 * engage); glovePunch = 0.09 * engage;
+      } else {
+        twist += 0.24 * engage * reach; forward = Math.max(forward, 0.045 * engage); blockerPunch = 0.10 * engage; blockerTilt = 0.34 * engage;
+      }
     }
   }
+  pose.twist = twist; pose.forward = forward; pose.glovePunch = glovePunch; pose.blockerPunch = blockerPunch; pose.blockerTilt = blockerTilt;
   for (const k of ['glove', 'blocker']) pose[k] = withinReach(k, pose, pose[k]);
   // The stick has a fixed length: once his blocker hand is too high, the blade leaves the ice with it.
   const lift = Math.hypot(pose.bladeA[0] - pose.blocker[0], pose.bladeA[1] - pose.blocker[1]) - STICK;

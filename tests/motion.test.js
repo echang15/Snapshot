@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { useMotion, overlay, lengthOf } from '../game/motion.js';
 import { Habits, react } from '../game/moves.js';
-import { poseAt } from '../game/sim.js';
-import { skeleton, gloveTurn } from '../game/rig.js';
+import { poseAt, LEVELS } from '../game/sim.js';
+import { skeleton, gloveTurn, gloveOut, blockerOut, gloveHand } from '../game/rig.js';
 
 const data = JSON.parse(readFileSync(new URL('../game/assets/motion.json', import.meta.url)));
 useMotion(data);
@@ -62,4 +62,50 @@ test('his glove never spins as his hand moves, and in his stance the cuff points
     if (Math.hypot(x - 0.225, y - 0.99) > 0.62) continue;
     assert.ok(Math.abs(at(x, y) - at(x + 0.01, y)) < 0.15 && Math.abs(at(x, y) - at(x, y + 0.01)) < 0.15, `${x}, ${y}`);
   }
+});
+
+test('impact recoil reacts immediately at contact, moves smoothly, and keeps hands attached', () => {
+  const cases = [
+    ['show', { result: 'save', part: 'glove' }],
+    ['up', { result: 'save', part: 'blocker' }],
+    ['nod', { result: 'save', part: 'body' }],
+    ['nod', { result: 'save', part: 'mask' }],
+    ['up', { result: 'save', part: 'pads' }],
+    ['up', { result: 'save', part: 'stick' }],
+    ['look', { result: 'goal', net: { x: 0.6, y: 0.9 } }],
+  ];
+  for (const [kind, outcome] of cases) {
+    const start = ready();
+    const hit = react(start, kind, 0.08, outcome);
+    const moved = PARTS.some((k) => off(hit, start, k) > 0.005) || ['yaw', 'nod', 'roll', 'twist', 'forward', 'glovePunch', 'blockerPunch'].some((k) => Math.abs((hit[k] || 0) - (start[k] || 0)) > 0.02);
+    assert.ok(moved, `no immediate recoil for ${outcome.part || outcome.result}`);
+    let last = react(start, kind, 0, outcome);
+    for (let t = 1 / 60; t < 2.5; t += 1 / 60) {
+      const p = react(start, kind, t, outcome), k = skeleton(p);
+      for (const part of PARTS) assert.ok(off(p, last, part) < 0.035, `${outcome.part || outcome.result} ${part} at ${t}`);
+      for (const a of ['yaw', 'nod', 'roll', 'twist']) assert.ok(Math.abs((p[a] || 0) - (last[a] || 0)) < 0.12, `${outcome.part || outcome.result} ${a} at ${t}`);
+      for (const [h, at] of [['glove', gloveHand(p)], ['blocker', p.blocker]]) assert.ok(Math.hypot(k[h].wrist[0] - at[0], k[h].wrist[1] - at[1]) < 0.005, `${h} detached at ${t}`);
+      last = p;
+    }
+  }
+});
+
+test('recovering from butterfly lifts one leg before the other and stands smoothly', () => {
+  const down = poseAt({ level: LEVELS.pro, drop: true, shift: 0, style: 'butterfly', side: 1 }, still, 2);
+  const mid = react(down, 'up', 0.85, { result: 'save', part: 'pads' });
+  assert.ok(Math.abs(mid.downL - mid.downR) > 0.25, `expected one-leg-up recovery, got downL=${mid.downL} downR=${mid.downR}`);
+  const up = react(down, 'up', 1.6, { result: 'save', part: 'pads' });
+  assert.ok(up.downL < 0.01 && up.downR < 0.01 && up.butterfly < 0.01);
+});
+
+test('butterfly drop drives knees down before toes flare, and hand saves punch out in 3D', () => {
+  const dropPlan = { level: LEVELS.college, drop: true, shift: 0, style: 'butterfly', side: 1, react: 0 };
+  const start = poseAt(dropPlan, still, 0), early = poseAt(dropPlan, still, 0.08), full = poseAt(dropPlan, still, 1);
+  const kneeProg = (start.rPadTop[1] - early.rPadTop[1]) / (start.rPadTop[1] - full.rPadTop[1]);
+  const toeProg = (early.rPadToe[0] - start.rPadToe[0]) / (full.rPadToe[0] - start.rPadToe[0]);
+  assert.ok(kneeProg > toeProg + 0.05, `expected knees (${kneeProg.toFixed(2)}) ahead of toe flare (${toeProg.toFixed(2)})`);
+  const gPose = poseAt({ level: LEVELS.college, drop: false, hand: 'glove', shift: 0.2, read: [0.55, 0.9], react: 0 }, still, 0.2);
+  const bPose = poseAt({ level: LEVELS.college, drop: false, hand: 'blocker', shift: -0.2, read: [-0.55, 0.85], react: 0 }, still, 0.2);
+  assert.ok(gPose.glovePunch > 0.04 && gPose.twist < -0.05 && gloveOut(gPose) > 0.085);
+  assert.ok(bPose.blockerPunch > 0.04 && bPose.blockerTilt > 0.1 && bPose.twist > 0.05 && blockerOut(bPose) > 0.085);
 });

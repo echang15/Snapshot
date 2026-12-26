@@ -132,7 +132,8 @@ export class Skater {
     set('head', turned(p.head, NECK, V([0, 1.475 - 0.075 * lean, -0.02 + 0.02 * lean]).applyMatrix4(chest)));
     const dir = (m, v) => v.clone().transformDirection(m);
     for (const s of [1, -1]) {
-      const r = REST[s], h = r.hip.clone().applyMatrix4(pelvis), a = r.ankle.clone().applyMatrix4(feet[s]), fwd = dir(feet[s], V([0, 0, 1])).multiplyScalar(0.45).add(dir(pelvis, V([s * 0.04, 0, 0.8])));
+      const r = REST[s], h = r.hip.clone().applyMatrix4(pelvis), a = r.ankle.clone().applyMatrix4(feet[s]);
+      const fwd = dir(feet[s], V([0, 0, 1])).multiplyScalar(0.60).add(dir(pelvis, V([s * 0.08, 0, 0.55])));
       const { mid } = joint(h, a, r.hip.distanceTo(r.knee), r.knee.distanceTo(r.ankle), fwd), bend = V([s * 0.1, 0, 1]);
       set('thigh' + s, carry(r.hip, r.knee, bend, h, mid, fwd)); set('shin' + s, carry(r.knee, r.ankle, bend, mid, a, fwd));
     }
@@ -166,42 +167,91 @@ export function through(keys, t) {
 
 /** Set, knees bent, stick on the ice, breathing and shifting his weight. look: where his head turns. */
 export function ready(t, look = 0, low = 0) {
-  const b = Math.sin(t * 2.1) * 0.008, w = Math.sin(t * 0.9) * 0.022;
-  return { hip: [w, 0.835 - 0.12 * low + b, -0.09 - 0.07 * low], pelvis: [0, 0.18 + 0.15 * low, -w], chest: [0.05 + w, 0.32 + 0.38 * low + b * 2, w], head: [look, 0.04 - 0.02 * low, -w],
-    feet: { 1: [0.205 + 0.08 * low, 0, 0.05, 0.2, 0, 0], '-1': [-0.205 - 0.08 * low, 0, -0.05, -0.2, 0, 0] },
-    stick: [0.25 + w, 0.97 - 0.14 * low + b, 0.36, -0.34, 0.055, 0.80 + 0.1 * low], toe: [-1, 0, 0.35], hold: 1, free: [-0.3, 0.95, 0.3] };
+  const b = Math.sin(t * 2.1) * 0.008, w = Math.sin(t * 0.85) * 0.028 + Math.sin(t * 1.7) * 0.006, flex = Math.sin(t * 1.7 + 0.6) * 0.009;
+  const tap = Math.sin(t * 2.4) * 0.025;
+  return { hip: [w, 0.825 - 0.125 * low + b + flex, -0.09 - 0.075 * low], pelvis: [w * 0.4, 0.20 + 0.16 * low, -w * 1.1],
+    chest: [0.05 + w * 0.9, 0.34 + 0.38 * low + b * 2, w * 0.7], head: [look, 0.04 - 0.02 * low, -w * 0.6],
+    feet: { 1: [0.21 + 0.08 * low, 0, 0.055, 0.20, 0, 0.08 + w * 1.2], '-1': [-0.21 - 0.08 * low, 0, -0.055, -0.20, 0, -0.08 + w * 1.2] },
+    stick: [0.25 + w * 1.1, 0.96 - 0.14 * low + b, 0.37, -0.33 + tap, 0.055, 0.81 + 0.1 * low], toe: [-1, 0, 0.35 + tap * 1.5], hold: 1, free: [-0.3, 0.95, 0.3] };
 }
 
-// One leg through a stride: where his skate is, as [time, out to the side, height, forward, toe out, nod].
-const LEG = [[0, 0.05, 0, 0.16, 0.06, 0], [0.22, 0.07, 0, 0.10, 0.12, 0], [0.40, 0.17, 0, -0.04, 0.42, 0], [0.57, 0.44, 0.004, -0.33, 0.70, 0.12], [0.65, 0.46, 0.075, -0.46, 0.74, 0.55], [0.78, 0.29, 0.15, -0.44, 0.50, 0.62], [0.90, 0.10, 0.075, -0.10, 0.15, 0.18], [1, 0.05, 0, 0.16, 0.06, 0]];
-function leg(u) { // smooth through every key
+// One leg through a power-skating stride: [time, out to the side, blade height, forward, toe out, ankle pitch (toe down), inside-edge lean].
+// Lands under the hip on a soft glide edge, carves out and back at ~45 deg on a strong inside edge, snaps the toe off the ice, then sweeps low back under the hip.
+const LEG = [
+  [0.00, 0.075, 0.000,  0.17, 0.05, -0.03, -0.05], // touch-down under hip
+  [0.14, 0.070, 0.000,  0.12, 0.09,  0.00,  0.04], // loaded single-leg glide
+  [0.27, 0.135, 0.000,  0.02, 0.34,  0.00,  0.34], // inside edge bites in
+  [0.43, 0.345, 0.002, -0.19, 0.62,  0.05,  0.52], // peak C-cut lateral-back drive
+  [0.56, 0.495, 0.036, -0.38, 0.72,  0.30,  0.44], // full extension & toe-flick snap
+  [0.64, 0.485, 0.112, -0.45, 0.64,  0.58,  0.18], // toe lifts off ice, follow-through
+  [0.77, 0.265, 0.132, -0.29, 0.32,  0.38,  0.04], // low circular under-hip recovery
+  [0.90, 0.110, 0.046,  0.04, 0.10,  0.06, -0.03], // knee drives forward to plant
+  [1.00, 0.075, 0.000,  0.17, 0.05, -0.03, -0.05],
+];
+function leg(u) { // smooth Catmull-Rom through every key
   u = ((u % 1) + 1) % 1; const n = LEG.length - 1, i = LEG.findIndex((k) => k[0] > u) - 1, b = LEG[i], c = LEG[i + 1], a = i ? LEG[i - 1] : [LEG[n - 1][0] - 1, ...LEG[n - 1].slice(1)], d = i + 2 <= n ? LEG[i + 2] : [1 + LEG[1][0], ...LEG[1].slice(1)];
   const h = c[0] - b[0], w = (u - b[0]) / h;
   return b.map((v, k) => { const m0 = (c[k] - a[k]) / (c[0] - a[0]) * h, m1 = (d[k] - v) / (d[0] - b[0]) * h; return (2 * w ** 3 - 3 * w * w + 1) * v + (w ** 3 - 2 * w * w + w) * m0 + (3 * w * w - 2 * w ** 3) * c[k] + (w ** 3 - w * w) * m1; }).slice(1);
 }
 /** Skating forward. phase: strides taken (one push with each leg per 1). power: 0 easy to 1 flat out. two: both hands on the stick. */
 export function skating(phase, power = 1, two = 0, look = 0) {
-  const c = Math.cos(2 * Math.PI * (phase - 0.25)), sn = Math.sin(2 * Math.PI * (phase - 0.25)), bob = Math.cos(4 * Math.PI * (phase - 0.25)), k = 0.55 + 0.45 * power, feet = {};
-  for (const s of [1, -1]) { const [x, y, z, toe, nod] = leg(phase + (s > 0 ? 0 : 0.5)); feet[s] = [s * (0.05 + (x - 0.05) * k + 0.03) + 0.05 * c, Math.max(0, y * k), z * k, s * toe * k, nod * k, -s * 0.22 * step(x, 0.12, 0.42)]; }
-  const swing = -sn * k; // his arms go against his legs
-  const top = [0.24 + 0.05 * c, 0.93 + 0.03 * bob, 0.46 + 0.13 * swing], heel = [-0.18 + 0.16 * swing, 0.09 + 0.05 * power, 1.32 + 0.1 * swing], dangle = Math.sin(phase * 4 * Math.PI) * 0.20;
-  return { hip: [0.085 * c, 0.745 - 0.03 * power - 0.018 * bob, -0.13], pelvis: [-0.16 * sn * k, 0.36 + 0.10 * power, -0.10 * c], chest: [0.24 * sn * k * (1 - 0.6 * two), 0.55 + 0.20 * power + 0.03 * bob, -0.13 * c], head: [look + 0.05 * sn, 0.06, 0.05 * c], feet,
-    stick: blend([...top, ...heel], [0.24 + 0.04 * c, 0.90, 0.44, -0.30 + dangle, 0.055, 1.05], two), toe: [-1, 0, 0.5], hold: two,
-    free: [-0.36 + 0.13 * -swing, 0.84 + 0.12 * Math.abs(swing), 0.20 - 0.36 * swing] };
+  const ang = 2 * Math.PI * (phase - 0.25), c = Math.cos(ang), sn = Math.sin(ang);
+  // Holds weight cleanly over the glide skate, then transfers crisply onto the next stride.
+  const shift = clamp(1.12 * (c - 0.11 * Math.cos(3 * ang)), -1, 1);
+  // Sinks deepest through mid-push and drives slightly forward on each thrust.
+  const drive = Math.cos(2 * ang - 0.35), surge = Math.sin(2 * ang - 0.25), k = 0.55 + 0.45 * power, feet = {};
+  for (const s of [1, -1]) {
+    const [x, y, z, toe, nod, edge] = leg(phase + (s > 0 ? 0 : 0.5));
+    const py = nod * k, ex = s * edge * k, floor = 0.132 * Math.sin(Math.max(0, py)) + 0.012 * Math.abs(Math.sin(ex));
+    feet[s] = [s * (0.065 + (x - 0.065) * k + 0.025) + 0.048 * shift, Math.max(floor, y * k), z * k, s * toe * k, py, ex];
+  }
+  const swing = -sn * k; // arms pump diagonally against the pushing leg
+  // Free arm drives forward-and-inward up to chest height, and trails slightly lower past the hip on backswing.
+  const fwdArm = Math.max(0, -swing), backArm = Math.max(0, swing);
+  const free = [-0.33 + 0.16 * fwdArm - 0.11 * backArm, 0.80 + 0.17 * fwdArm + 0.06 * backArm, 0.22 + 0.36 * fwdArm - 0.32 * backArm];
+  const top = [0.23 + 0.065 * shift + 0.025 * swing, 0.90 - 0.022 * drive, 0.47 + 0.13 * swing];
+  const heel = [-0.14 + 0.19 * swing + 0.05 * shift, 0.10 + 0.05 * power + 0.03 * Math.abs(swing), 1.30 + 0.10 * swing];
+  // Two-handed stickhandling: smooth forehand/backhand sweep with blade cupping the puck.
+  const dPhase = phase * 4 * Math.PI, dangle = Math.sin(dPhase) * 0.21, dVel = Math.cos(dPhase);
+  const carryStick = [0.22 + 0.055 * shift + 0.05 * dangle, 0.88 - 0.018 * drive, 0.46 + 0.02 * Math.abs(dangle), -0.28 + dangle, 0.055, 1.07 - 0.04 * Math.abs(dangle)];
+  return {
+    hip: [0.115 * shift, 0.728 - 0.035 * power - 0.022 * drive, -0.125 + 0.022 * surge],
+    pelvis: [-0.21 * sn * k, 0.38 + 0.11 * power - 0.02 * drive, -0.095 * shift],
+    chest: [0.28 * sn * k * (1 - 0.62 * two) - 0.04 * dangle * two, 0.56 + 0.21 * power + 0.028 * drive, -0.145 * shift],
+    head: [look + 0.035 * sn, 0.045 - 0.015 * drive, 0.035 * shift],
+    feet,
+    stick: blend([...top, ...heel], carryStick, two),
+    toe: blend([-1, 0, 0.50], [-1, 0.04 * dVel, 0.42 + 0.34 * dVel], two),
+    hold: two,
+    free,
+  };
 }
-/** Digging in sideways to stop. He is turned across his path, which runs toward his side `s`; hard: 0 to 1. */
-export function stopping(s, hard, look) {
-  const h = hard;
-  return { hip: [-s * 0.30 * h, 0.80 - 0.16 * h, -0.08], pelvis: [0, 0.25, s * 0.16 * h], chest: [s * 0.35 * h, 0.40 + 0.1 * h, s * 0.20 * h], head: [look, 0.05, s * 0.05 * h],
-    feet: { 1: [0.21 + s * 0.06 * h, 0, 0.12 * s, 0.05, 0, s * 0.42 * h], '-1': [-0.21 + s * 0.06 * h, 0, -0.12 * s, -0.05, 0, s * 0.42 * h] },
-    stick: [0.22, 0.95, 0.42, -0.30, 0.10 + 0.1 * h, 0.98], toe: [-1, 0, 0.35], hold: 1, free: [-0.4, 1.0, 0.2] };
+/** Digging in sideways to stop. He is turned across his path, which runs toward his side `s`; hard: 0 to 1, whip: early turn inertia. */
+export function stopping(s, hard, look, whip = 0) {
+  const h = hard, lead = s > 0 ? 1 : -1, trail = -lead;
+  const feet = {};
+  // Lead outside skate staggers forward and bites hardest on its inside edge; trailing skate carves parallel behind it.
+  feet[lead] = [lead * (0.24 + 0.11 * h), 0.016 * h, 0.14 * h, lead * (0.04 + 0.06 * h), 0.03 * h, s * 0.60 * h];
+  feet[trail] = [trail * (0.20 - 0.04 * h), 0.014 * h, -0.13 * h, trail * (-0.04 + 0.06 * h), 0.02 * h, s * 0.50 * h];
+  return {
+    hip: [-s * 0.35 * h, 0.78 - 0.17 * h, -0.09],
+    pelvis: [s * 0.14 * whip, 0.26 + 0.10 * h, s * 0.24 * h],
+    chest: [s * (0.38 * h - 0.28 * whip), 0.42 + 0.14 * h, s * 0.29 * h],
+    head: [look, 0.04 + 0.03 * h, s * 0.04 * h],
+    feet,
+    stick: [0.22 - s * 0.05 * h, 0.93 - 0.07 * h + 0.06 * whip, 0.44, -0.26 - s * 0.12 * whip, 0.08 + 0.14 * h + 0.08 * whip, 1.00 - 0.08 * h],
+    toe: [-1, 0.08 * h, 0.38],
+    hold: 1,
+    free: [-0.42, 0.98, 0.24],
+  };
 }
-const SHOT = [ // a slap shot to his left; the puck is at SHOT_PUCK when he hits it
-  [0, { hip: [-0.04, 0.76, -0.08], pelvis: [0.1, 0.25, 0], chest: [0.15, 0.50, 0], head: [0.25, 0.30, 0], feet: { 1: [0.28, 0, 0.02, 0.5, 0, 0], '-1': [-0.28, 0, 0, 0, 0, 0] }, stick: [0.22, 0.95, 0.40, -0.12, 0.05, 0.98], toe: [-0.2, 0, 1], hold: 1, free: [0, 1, 0.3] }],
-  [0.42, { hip: [-0.15, 0.75, -0.09], pelvis: [-0.25, 0.22, 0.05], chest: [-0.70, 0.42, 0.10], head: [0.30, 0.32, 0], feet: { 1: [0.30, 0.02, 0.05, 0.6, 0.1, 0], '-1': [-0.27, 0, 0, 0, 0, 0] }, stick: [0.06, 1.06, 0.44, -0.98, 1.60, 0.12], toe: [-0.9, 0.4, 0.3], hold: 1, free: [0, 1, 0.3] }],
-  [0.60, { hip: [0.10, 0.66, -0.05], pelvis: [0.30, 0.30, -0.05], chest: [0.35, 0.66, -0.05], head: [0.30, 0.35, 0], feet: { 1: [0.42, 0, 0.08, 0.9, 0, 0], '-1': [-0.33, 0, -0.03, 0.1, 0.1, 0] }, stick: [0.32, 0.88, 0.42, 0.06, 0.035, 0.92], toe: [0, 0, 1], hold: 1, free: [0, 1, 0.3] }],
-  [0.78, { hip: [0.20, 0.72, -0.02], pelvis: [0.65, 0.24, -0.05], chest: [1.00, 0.38, -0.05], head: [1.15, 0.05, 0], feet: { 1: [0.44, 0, 0.08, 1.1, 0, 0], '-1': [-0.34, 0.05, -0.10, 0.4, 0.5, 0] }, stick: [0.52, 1.02, 0.30, 1.38, 0.95, 0.75], toe: [0.6, 0.7, 0.4], hold: 1, free: [0, 1, 0.3] }],
-  [1.15, { hip: [0.18, 0.78, -0.02], pelvis: [0.8, 0.18, 0], chest: [1.10, 0.26, 0], head: [1.25, 0, 0], feet: { 1: [0.42, 0, 0.08, 1.1, 0, 0], '-1': [-0.18, 0, -0.10, 0.7, 0, 0] }, stick: [0.50, 1.02, 0.28, 1.35, 0.70, 0.70], toe: [0.6, 0.7, 0.4], hold: 1, free: [0, 1, 0.3] }],
+const SHOT = [ // a slap shot to his left: coil on back skate, hips snap open before shoulders, drive onto front skate, follow through
+  [0, { hip: [-0.05, 0.75, -0.08], pelvis: [0.10, 0.25, 0.02], chest: [0.16, 0.50, 0], head: [0.25, 0.28, 0], feet: { 1: [0.28, 0, 0.02, 0.48, 0, 0.12], '-1': [-0.28, 0, 0, 0, 0, -0.10] }, stick: [0.22, 0.94, 0.40, -0.12, 0.05, 0.98], toe: [-0.2, 0, 1], hold: 1, free: [0, 1, 0.3] }],
+  [0.40, { hip: [-0.18, 0.74, -0.09], pelvis: [-0.30, 0.22, 0.07], chest: [-0.78, 0.42, 0.13], head: [0.30, 0.32, -0.04], feet: { 1: [0.30, 0.025, 0.05, 0.60, 0.10, 0.06], '-1': [-0.28, 0, 0, -0.06, 0, -0.26] }, stick: [0.04, 1.08, 0.42, -1.04, 1.66, 0.08], toe: [-0.9, 0.45, 0.3], hold: 1, free: [0, 1, 0.3] }],
+  [0.52, { hip: [0.02, 0.67, -0.06], pelvis: [0.18, 0.29, -0.04], chest: [-0.12, 0.58, 0.04], head: [0.30, 0.34, 0], feet: { 1: [0.39, 0, 0.07, 0.82, 0, 0.24], '-1': [-0.32, 0, -0.02, 0.05, 0.04, -0.22] }, stick: [0.22, 0.94, 0.43, -0.45, 0.58, 0.78], toe: [-0.5, 0.2, 0.85], hold: 1, free: [0, 1, 0.3] }],
+  [0.60, { hip: [0.13, 0.64, -0.05], pelvis: [0.38, 0.31, -0.07], chest: [0.42, 0.66, -0.07], head: [0.32, 0.34, 0], feet: { 1: [0.43, 0, 0.08, 0.92, 0, 0.30], '-1': [-0.34, 0.01, -0.04, 0.12, 0.14, -0.18] }, stick: [0.33, 0.86, 0.42, 0.06, 0.035, 0.92], toe: [0, 0, 1], hold: 1, free: [0, 1, 0.3] }],
+  [0.78, { hip: [0.22, 0.71, -0.02], pelvis: [0.70, 0.23, -0.06], chest: [1.06, 0.36, -0.06], head: [1.15, 0.04, 0], feet: { 1: [0.44, 0, 0.08, 1.10, 0, 0.18], '-1': [-0.35, 0.075, -0.12, 0.44, 0.54, -0.08] }, stick: [0.53, 1.03, 0.29, 1.40, 0.98, 0.74], toe: [0.6, 0.72, 0.4], hold: 1, free: [0, 1, 0.3] }],
+  [1.15, { hip: [0.18, 0.78, -0.02], pelvis: [0.80, 0.18, 0], chest: [1.10, 0.26, 0], head: [1.25, 0, 0], feet: { 1: [0.42, 0, 0.08, 1.10, 0, 0.10], '-1': [-0.18, 0, -0.10, 0.70, 0, -0.08] }, stick: [0.50, 1.02, 0.28, 1.35, 0.70, 0.70], toe: [0.6, 0.7, 0.4], hold: 1, free: [0, 1, 0.3] }],
 ];
 export const SHOT_HIT = 0.60, SHOT_PUCK = [0.12, 0, 1.06];
 export const shooting = (t) => through(SHOT, t);
@@ -258,9 +308,18 @@ export function celebrating(who, t) {
 
 /**
  * Coming in fast and stopping hard at t = hit. s: the side he turns toward his path. Returns the pose and how far his body is turned.
- * `after` seconds later he starts to stand easy, with his body half turned, looking at the camera.
+ * Unweights briefly before whipping the hips perpendicular, digs hard on both edges with a deep counter-lean, then uncoils into ready().
  */
 export function arriving(t, hit, s, phase, two = 0, after = 0.45) {
-  const turnIn = step(t, hit - 0.30, hit + 0.02), rest = step(t, hit + after, hit + after + 0.55), turn = -s * (1.15 * turnIn - 0.80 * rest), hard = step(t, hit - 0.2, hit + 0.05);
-  const stop = stopping(s, hard, s * 0.95); return { turn, pose: blend(blend(skating(phase, 1, two), stop, turnIn), ready(t, s * 0.33), rest) };
+  const pivot = step(t, hit - 0.34, hit - 0.02), rest = step(t, hit + after, hit + after + 0.58);
+  // Brief unweight pop into the pivot, then hard edge bite and slight turn overshoot before settling.
+  const whip = Math.sin(pivot * Math.PI), dig = step(t, hit - 0.18, hit + 0.04) * (1 - 0.35 * step(t, hit + 0.16, hit + after + 0.15));
+  const over = Math.sin(step(t, hit - 0.06, hit + 0.34) * Math.PI) * 0.09;
+  const turn = -s * ((1.22 + over) * pivot - 0.86 * rest);
+  const stop = stopping(s, dig, s * 0.95, whip);
+  const skate = skating(phase, 1 - 0.3 * pivot, two, s * 0.35 * pivot);
+  const pose = blend(blend(skate, stop, pivot), ready(t, s * 0.33), rest);
+  // Subtle unweight pop as skates snap sideways, and springy knee compression right at peak deceleration.
+  pose.hip[1] += 0.045 * whip * (1 - dig) - 0.032 * Math.sin(step(t, hit - 0.04, hit + 0.28) * Math.PI);
+  return { turn, pose };
 }

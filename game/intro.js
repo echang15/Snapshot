@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { introduction } from './calls.js';
 import { career, rivalry, lookOf } from './profile.js';
 import { playMusic, stopMusic, audioRunning } from './audio.js';
-import { Skater, ready, skating, arriving, shooting, celebrating, SHOT_HIT, SHOT_PUCK } from './skater.js';
+import { Skater, blend, ready, skating, stopping, arriving, shooting, celebrating, SHOT_HIT, SHOT_PUCK } from './skater.js';
 
 const Z = 11; // where they stand: open ice, well out from the goal line
 const BEAT = 0.6, TITLE = 3 * BEAT, SKATES = 2 * BEAT, FACE = 2 * BEAT, STATS = 7 * BEAT, EACH = SKATES + FACE + STATS, FACEOFF = 10 * BEAT;
@@ -83,10 +83,11 @@ export class Intro extends Show {
   star(i, t) {
     const f = this.figures[i], s = i ? 1 : -1; // he stands on this side of the picture, with his numbers on the other
     this.figures[1 - i].visible = false; f.visible = true; f.position.set(0, 0, Z);
-    const hit = SKATES * 0.62, { pose, turn } = arriving(t, hit, s, t * 1.25, 0, 0.16); this.skaters[i].pose(pose, this.clock, clampWind(1 - (t - hit) * 2)); f.rotation.y = turn; // he ends half turned, looking at you
+    const hit = SKATES * 0.62, ph = t * 1.25, { pose, turn } = arriving(t, hit, s, ph, 0, 0.16); this.skaters[i].pose(pose, this.clock, clampWind(1 - (t - hit) * 2)); f.rotation.y = turn; // he ends half turned, looking at you
     if (t < SKATES) { // skates in and stops hard
-      if (this.enter('skates' + i)) { this.light('star'); this.play('boom'); this.play('stride'); this.play('stride', { delay: 0.35 }); this.voice.say(...this.words.stars[i]); this.show(this.name(i, 'big')); this.stopped = false; }
+      if (this.enter('skates' + i)) { this.light('star'); this.play('boom'); this.play('stride'); this.play('stride', { delay: 0.35 }); this.voice.say(...this.words.stars[i]); this.show(this.name(i, 'big')); this.stopped = false; this.push = -1; }
       f.position.z = Z - run(t, hit);
+      if (t < hit - 0.18) { const p = Math.floor(ph * 2 + 0.14); if (p !== this.push) { this.push = p; const side = p % 2 ? 1 : -1; this.effects.spray([f.position.x + side * 0.40, 0.02, f.position.z - 0.30], [side * 0.85, 0.65, -1.3], 24, 0.65, 0.12); } }
       if (!this.stopped && t > hit - 0.08) { this.stopped = true; this.play('stop'); for (const e of [-1, 1]) this.effects.spray([e * 0.3, 0.02, Z + 0.15], [s * -1.2, 1.5, 2.0], 220, 1.4, 0.35, 0.45); }
       this.look([-s * 0.75, 0.22, 2.6], [-s * 0.15, 0.80], 46);
     } else if (t < SKATES + FACE) {
@@ -102,11 +103,19 @@ export class Intro extends Show {
 
   faceoff(t) {
     if (this.enter('faceoff')) {
-      this.light('star'); this.play('boom'); this.play('horn', { gain: 0.6 }); this.play('cheer'); this.set.rink.cheer();
+      this.light('star'); this.play('boom'); this.play('horn', { gain: 0.6 }); this.play('cheer'); this.set.rink.cheer(); this.faceStopped = false;
       const d = el('div', undefined, 'faceoff'); d.append(this.name(0, 'l'), this.middle = el('div', undefined, 'record'), this.name(1, 'r')); this.show(el('div', 'VS', 'vs'), d); this.record(); this.voice.say(this.words.faceoff);
     }
-    const u = ease(t / 0.9);
-    this.figures.forEach((f, i) => { const s = i ? 1 : -1; f.visible = true; f.position.set(s * (2.6 - 1.55 * u), 0, Z); f.rotation.y = -s * (0.5 + 0.2 * u); this.skaters[i].pose(ready(t + i * 1.7, s * 0.25, ease((t - 0.5) / 1.2)), this.clock, 1 - u); });
+    const u = ease(t / 0.9), dig = Math.sin(Math.min(1, t / 0.85) * Math.PI) * 0.65, settle = ease((t - 0.48) / 0.65), crouch = ease((t - 0.65) / 1.15);
+    if (!this.faceStopped && t > 0.35) {
+      this.faceStopped = true; this.play('stop', { gain: 0.45 });
+      for (const s of [-1, 1]) this.effects.spray([s * 1.15, 0.02, Z + 0.08], [-s * 1.4, 0.9, 0.4], 75, 0.9, 0.20, 0.35);
+    }
+    this.figures.forEach((f, i) => {
+      const s = i ? 1 : -1; f.visible = true; f.position.set(s * (2.6 - 1.55 * u), 0, Z); f.rotation.y = -s * (0.42 + 0.28 * u);
+      const stop = stopping(-s, dig, s * 0.25, (1 - u) * 0.4), pose = blend(stop, ready(t + i * 1.7, s * 0.25, crouch), settle);
+      this.skaters[i].pose(pose, this.clock, 1 - u);
+    });
     this.look([0, 0.9, 5.3 - 0.07 * t], [0, 0.80], 29);
   }
 
@@ -164,8 +173,9 @@ export class LaunchIntro extends Show {
     const [s0, s1] = this.skaters, phase = this.t * 1.2, puckOn = (p, f) => { // the puck on the blade of his stick
       const [,,, x, , z] = p.stick, c = Math.cos(f.rotation.y), n = Math.sin(f.rotation.y), a = x - 0.12, b = z + 0.10; puck.visible = true; puck.position.set(f.position.x + a * c + b * n, 0.014, f.position.z - a * n + b * c); puck.rotation.set(0, this.t * 5, 0);
     };
-    const pushes = Math.floor(phase * 2 + 0.2), kick = (f, k) => { // snow off his skate at the end of each push
-      const s = (pushes + k) % 2 ? 1 : -1; if (this['kick' + k] !== pushes) { this['kick' + k] = pushes; this.effects.spray([f.position.x + s * 0.42, 0.02, f.position.z - 0.35], [s * 0.9, 0.7, -1.4], 26, 0.7, 0.12); if (!k) this.play('stride', { gain: 0.8 }); }
+    const kick = (f, ph, k) => { // snow off the pushing inside edge right at peak drive
+      const p = Math.floor(ph * 2 + 0.14), s = p % 2 ? 1 : -1;
+      if (this['kick' + k] !== p) { this['kick' + k] = p; this.effects.spray([f.position.x + s * 0.42, 0.02, f.position.z - 0.30], [s * 0.95, 0.72, -1.45], 28, 0.72, 0.12); if (!k) this.play('stride', { gain: 0.8 }); }
     };
 
     if (this.t < 1.875) { // ice level: the puck, and a skater coming out of the dark
@@ -177,16 +187,16 @@ export class LaunchIntro extends Show {
         this.show(k);
       }
       f1.visible = rink.net.group.visible = false;
-      f0.visible = true; f0.position.set(0.55, 0, Z - 10.4 + this.t * 6.2); f0.rotation.y = 0; s0.pose(skating(phase, 1, 0), this.t, 1); kick(f0, 0);
+      f0.visible = true; f0.position.set(0.55, 0, Z - 10.4 + this.t * 6.2); f0.rotation.y = 0; s0.pose(skating(phase, 1, 0), this.t, 1); kick(f0, phase, 0);
       puck.visible = true; puck.position.set(-0.1, 0.014, Z); puck.rotation.set(0, this.t * 0.6, 0);
       this.look([-0.45 + this.t * 0.10, 0.13, 1.9], [0.12, 0.52, -1.5], 36);
     } else if (this.t < 5.625) {
       const u = this.t - 1.875; rink.net.group.visible = true; f0.visible = f1.visible = true;
       if (this.enter('rush')) { this.light('star'); this.play('boom'); this.show(el('div', 'Step On The Ice', 'launch-tag')); }
       if (u < 2.5) { // flat out, side by side; then in close
-        const near = u > 1.45, p0 = skating(phase, 1, 1, 0.05), z = 2.2 + 5.6 * u;
+        const near = u > 1.45, p0 = skating(phase, 1, 1, 0.05), ph1 = phase * 1.06 + 0.35, z = 2.2 + 5.6 * u;
         f0.position.set(-0.50, 0, z); f1.position.set(0.72, 0, z - 1.35); f0.rotation.y = f1.rotation.y = 0;
-        s0.pose(p0, this.t, 1); s1.pose(skating(phase * 1.06 + 0.35, 1, 0, -0.05), this.t + 3, 1); puckOn(p0, f0); kick(f0, 0); kick(f1, 1);
+        s0.pose(p0, this.t, 1); s1.pose(skating(ph1, 1, 0, -0.05), this.t + 3, 1); puckOn(p0, f0); kick(f0, phase, 0); kick(f1, ph1, 1);
         if (near) { const w = u - 1.45; this.look([-1.42 + 0.35 * w, 1.05, z - Z + 1.75], [-0.38, 1.10, z - Z + 0.1], 33); }
         else this.look([-0.55 + 0.42 * u, 0.30 + 0.12 * u, z - Z + 3.5 - 0.25 * u], [0.08, 0.62, z - Z - 0.2], 44);
       } else { // and stop, in a wall of snow

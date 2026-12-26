@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { poseAt } from './sim.js';
-import { skeleton, gloveOut, gloveTurn, SEWN } from './rig.js';
+import { skeleton, gloveOut, blockerOut, gloveTurn, SEWN } from './rig.js';
 
 const FILES = ['padLeft', 'padRight', 'skateLeft', 'skateRight', 'glove', 'blocker', 'stick', 'blade', 'mask', 'pants', 'collar', 'jersey'];
 const SKULL = new THREE.Vector3(0, -0.046, -0.025); // where the skull sits on the spine, from the middle of the mask
@@ -78,63 +78,98 @@ export class Goalie {
 
   /** x, z: where he stands in the room. look: the point he watches, in the room. */
   update(pose, x, z, time, look) {
-    const P = this.part, b = pose.butterfly; // his reactions and habits (moves.js) also set nod, yaw and roll for his head, and twist and forward for his chest
+    const P = this.part, b = pose.butterfly, clamp = THREE.MathUtils.clamp; // moves.js also sets nod, yaw, roll, twist, forward, gloveSnap, punch and tilt
     const breath = Math.sin(time * 1.7) * 0.004 * (1 - b);
     x += pose.x;
     this.group.position.set(x, 0, z); this.group.scale.setScalar(pose.size);
+    // Track crease movement for authentic goalie skating (C-cuts backing in, T-pushes/shuffles laterally, butterfly slide push edge).
+    const rawDt = clamp(time - (this.last ?? time), 0, 0.1);
+    const tr = this.track ??= { x, z, vx: 0, vz: 0, cut: 0 };
+    if (rawDt > 1e-4) {
+      const dx = x - tr.x, dz = z - tr.z, a = 1 - Math.exp(-rawDt / 0.08);
+      if (Math.hypot(dx, dz) > 0.6) { tr.vx *= 1 - a; tr.vz *= 1 - a; }
+      else { tr.vx += (dx / rawDt - tr.vx) * a; tr.vz += (dz / rawDt - tr.vz) * a; }
+    }
+    tr.x = x; tr.z = z;
+    const stand = 1 - b, back = clamp(-tr.vz / 1.5, 0, 1) * stand;
+    const lat = clamp(tr.vx / 1.2, -1, 1) * stand, latDir = Math.sign(lat), latMag = Math.abs(lat);
+    const slideLat = clamp(tr.vx / 1.1, -1, 1) * b;
+    tr.cut += rawDt * (3.0 + 3.8 * back);
+    const cutWave = Math.sin(tr.cut), kneePump = -0.012 * back * Math.abs(cutWave);
     // Small restless movements while he waits. Under a centimetre, so they never matter to a result.
-    const sway = (f, p) => Math.sin(time * f + p) * 0.007 * (1 - b);
+    const sway = (f, p) => Math.sin(time * f + p) * 0.007 * stand;
     pose = { ...pose, glove: [pose.glove[0] + sway(1.3, 0), pose.glove[1] + sway(2.1, 1)], blocker: [pose.blocker[0] + sway(1.1, 2), pose.blocker[1] + sway(1.8, 3)] };
-    // Where he looks. Head and chest have weight: they speed up and settle instead of jumping, and the chest follows the head a little.
-    const eye = new THREE.Vector3(x + pose.head[0] * pose.size, pose.head[1] * pose.size, z + 0.05), clamp = THREE.MathUtils.clamp;
+    // Where he looks. Head, chest, and save snaps have weight: they accelerate and settle organically instead of snapping linearly.
+    const eye = new THREE.Vector3(x + pose.head[0] * pose.size, pose.head[1] * pose.size, z + 0.05);
     const aim = look ? look.clone().sub(eye) : new THREE.Vector3(0, -1, 4.5), ahead = Math.max(aim.z, 0.4);
     const yaw = clamp(Math.atan2(aim.x, ahead), -0.55, 0.55), want = {
       yaw: clamp(yaw + (pose.yaw || 0), -0.95, 0.95), nod: clamp(clamp(Math.atan2(-aim.y, Math.hypot(aim.x, ahead)), -0.2, 0.34) + (pose.nod || 0), -0.4, 0.7),
-      roll: (pose.roll || 0) - pose.head[0] * 1.6, twist: clamp(yaw * 0.2 + (pose.twist || 0), -0.35, 0.35), forward: pose.forward || 0, glove: gloveTurn(pose) };
+      roll: (pose.roll || 0) - pose.head[0] * 1.6 - lat * 0.06, twist: clamp(yaw * 0.2 + (pose.twist || 0) + lat * 0.07, -0.42, 0.42),
+      forward: (pose.forward || 0) + 0.018 * back, glove: gloveTurn(pose),
+      glovePunch: pose.glovePunch || 0, blockerPunch: pose.blockerPunch || 0, blockerTilt: pose.blockerTilt || 0, gloveSnap: pose.gloveSnap || 0,
+    };
     const m = this.moving ??= { ...want, speed: {} };
-    for (let left = clamp(time - (this.last ?? time), 0, 0.1); left > 0; left -= 1 / 120) {
+    for (let left = rawDt; left > 0; left -= 1 / 120) {
       const dt = Math.min(left, 1 / 120);
-      for (const n in want) { const f = n === 'twist' ? 11 : n === 'glove' ? 26 : 20; m.speed[n] = (m.speed[n] || 0) + ((want[n] - m[n]) * f * f - 2 * f * (m.speed[n] || 0)) * dt; m[n] += m.speed[n] * dt; }
+      for (const n in want) {
+        const f = n === 'twist' ? 12 : n === 'glove' || n === 'gloveSnap' ? 26 : n === 'glovePunch' || n === 'blockerPunch' || n === 'blockerTilt' ? 24 : 20;
+        m.speed[n] = (m.speed[n] || 0) + ((want[n] - m[n]) * f * f - 2 * f * (m.speed[n] || 0)) * dt; m[n] += m.speed[n] * dt;
+      }
     }
     this.last = time;
-    const k = skeleton({ ...pose, twist: m.twist, forward: m.forward });
+    const pose3D = { ...pose, twist: m.twist, forward: m.forward, glovePunch: m.glovePunch, blockerPunch: m.blockerPunch };
+    const k = skeleton(pose3D);
 
     for (const [side, s, leg] of [['Left', -1, k.left], ['Right', 1, k.right]]) {
-      const top = vec(leg.top), toe = vec(leg.toe), up = top.clone().sub(toe).normalize(), pad = P['pad' + side], b = leg.down;
+      const bLeg = leg.down, standLeg = 1 - bLeg;
+      // Alternating C-cut stride while backing in; leading/pushing footwork during lateral T-pushes and shuffles.
+      const cutPush = Math.max(0, s * cutWave) * back * standLeg;
+      const isLead = s === latDir ? latMag * standLeg : 0, isTrail = s === -latDir ? latMag * standLeg : 0;
+      const zOff = (-0.032 * cutPush - 0.028 * isTrail + 0.015 * isLead);
+      const top = vec(leg.top), toe = vec(leg.toe);
+      toe.z += zOff; top.z += zOff * 0.45;
+      const up = top.clone().sub(toe).normalize(), pad = P['pad' + side];
       pad.position.copy(top).add(toe).multiplyScalar(0.5);
-      // Turn the face out a touch when standing, square to the shooter when down.
-      pad.quaternion.setFromUnitVectors(UP, up).multiply(new THREE.Quaternion().setFromAxisAngle(UP, s * 0.16 * (1 - b)));
+      // Turn the pad face out slightly when standing, angle into lateral pushes/C-cuts, square flat to the shooter when down.
+      const padYaw = s * 0.16 * standLeg + s * 0.14 * cutPush + lat * 0.14 * standLeg;
+      pad.quaternion.setFromUnitVectors(UP, up).multiply(new THREE.Quaternion().setFromAxisAngle(UP, padYaw));
       const skate = P['skate' + side];
-      skate.position.set(leg.toe[0] + s * (0.015 + 0.10 * b), 0.0, -0.01 - 0.10 * b);
-      skate.rotation.set(0, s * (0.30 + 0.95 * b), s * -0.25 * b);
+      const slidePush = s === -Math.sign(slideLat) ? Math.abs(slideLat) * bLeg : 0;
+      skate.position.set(leg.toe[0] + s * (0.015 + 0.10 * bLeg), 0.0, -0.01 - 0.10 * bLeg + zOff);
+      const skateYaw = s * (0.30 + 0.95 * bLeg) + s * (0.24 * cutPush + 0.34 * isLead - 0.14 * isTrail);
+      const skateRoll = s * (-0.25 * bLeg + 0.14 * cutPush - 0.24 * isTrail + 0.26 * slidePush);
+      skate.rotation.set(0.06 * slidePush, skateYaw, skateRoll);
       const under = this.contact[s < 0 ? 0 : 1];
-      under.position.set((toe.x + top.x * b) / (1 + b), 0.002, 0.02); under.scale.set(0.70 + 0.75 * b, 0.95, 1);
-      this.span(P['thigh' + side], vec(leg.hip), vec(leg.knee), 0.21);
+      under.position.set((toe.x + top.x * bLeg) / (1 + bLeg), 0.002, 0.02 + zOff * 0.5); under.scale.set(0.70 + 0.75 * bLeg, 0.95, 1);
+      const hipPos = vec(leg.hip), kneePos = vec(leg.knee); hipPos.y += kneePump; kneePos.z += zOff * 0.4;
+      this.span(P['thigh' + side], hipPos, kneePos, 0.21);
     }
-    P.waist.position.set(k.hip[0], k.hip[1] - 0.01, k.hip[2] + 0.015);
+    P.waist.position.set(k.hip[0], k.hip[1] - 0.01 + kneePump, k.hip[2] + 0.015);
 
-    P.collar.position.set(k.neck[0], k.neck[1] + breath * 0.5, k.neck[2]); P.collar.rotation.set(0.12, m.twist, -Math.atan2(k.head[0] - k.neck[0], k.head[1] - k.neck[1]) * 0.5, 'YXZ');
+    P.collar.position.set(k.neck[0], k.neck[1] + breath * 0.5 + kneePump * 0.4, k.neck[2]);
+    P.collar.rotation.set(0.12 + m.forward * 1.4, m.twist, -Math.atan2(k.head[0] - k.neck[0], k.head[1] - k.neck[1]) * 0.5 - lat * 0.05, 'YXZ');
     // His head turns on the top of his spine, not on the middle of the mask.
     P.mask.rotation.set(m.nod, m.yaw, m.roll, 'YXZ');
-    P.mask.position.copy(SKULL).applyQuaternion(P.mask.quaternion).negate().add(SKULL).add(new THREE.Vector3(k.head[0], k.head[1] + breath, k.head[2]));
+    P.mask.position.copy(SKULL).applyQuaternion(P.mask.quaternion).negate().add(SKULL).add(new THREE.Vector3(k.head[0], k.head[1] + breath + kneePump * 0.25, k.head[2]));
     // The neck joins the two: its foot stays in his collar and its top under his skull, however he looks.
-    const top = SKULL.clone().applyQuaternion(P.mask.quaternion).add(P.mask.position), foot = new THREE.Vector3(k.neck[0], k.neck[1], k.neck[2] - 0.022);
+    const top = SKULL.clone().applyQuaternion(P.mask.quaternion).add(P.mask.position), foot = new THREE.Vector3(k.neck[0], k.neck[1] + kneePump * 0.4, k.neck[2] - 0.022);
     const along = top.clone().sub(foot), tall = along.length();
     P.neck.position.copy(top); P.neck.quaternion.setFromUnitVectors(UP, along.divideScalar(tall)).multiply(new THREE.Quaternion().setFromAxisAngle(UP, (m.yaw + m.twist) / 2)); P.neck.scale.set(1, tall / 0.139, 1);
 
-    P.glove.position.set(pose.glove[0], pose.glove[1], gloveOut(pose));
-    P.glove.rotation.set(-0.10, -0.12, m.glove);
-    P.blocker.position.set(pose.blocker[0], pose.blocker[1], 0.085);
+    const gOut = gloveOut(pose3D), bOut = blockerOut(pose3D);
+    P.glove.position.set(pose.glove[0], pose.glove[1], gOut);
+    P.glove.rotation.set(-0.10 - m.gloveSnap * 0.42, -0.12 + m.gloveSnap * 0.34, m.glove + m.gloveSnap * 0.26);
+    P.blocker.position.set(pose.blocker[0], pose.blocker[1], bOut);
 
-    const heel = new THREE.Vector3(pose.bladeA[0], pose.bladeA[1] - 0.045, 0.185), grip = new THREE.Vector3(pose.blocker[0] + 0.005, pose.blocker[1], 0.055);
+    const heel = new THREE.Vector3(pose.bladeA[0], pose.bladeA[1] - 0.045, 0.185), grip = new THREE.Vector3(pose.blocker[0] + 0.005, pose.blocker[1], bOut - 0.030);
     const lie = grip.clone().sub(heel).normalize();
     P.stick.position.copy(heel); P.stick.quaternion.setFromUnitVectors(UP, lie);
-    P.blade.position.copy(heel); P.blade.rotation.set(-0.12, 0.05, 0);
-    P.blocker.rotation.set(-0.05, 0.10, Math.atan2(-lie.x, lie.y) * 0.45);
+    P.blade.position.copy(heel); P.blade.rotation.set(-0.12, 0.05 - m.blockerTilt * 0.24, 0);
+    P.blocker.rotation.set(-0.05 - m.blockerPunch * 0.75, 0.10 - m.blockerTilt * 0.85, Math.atan2(-lie.x, lie.y) * 0.45 + m.blockerTilt * 0.32);
 
     const now = this.bones(k);
     for (const r of this.rest) {
-      const [a, e] = now[r.name].map(vec); if (r.name !== 'torso') a.y += breath * 0.5;
+      const [a, e] = now[r.name].map(vec); if (r.name !== 'torso') a.y += breath * 0.5 + kneePump * 0.4;
       const turn = new THREE.Quaternion().setFromUnitVectors(r.dir, e.sub(a).normalize());
       if (r.name === 'torso') turn.multiply(new THREE.Quaternion().setFromAxisAngle(r.dir, m.twist));
       const move = new THREE.Matrix4().makeRotationFromQuaternion(turn).setPosition(a).multiply(new THREE.Matrix4().makeTranslation(r.a.clone().negate()));
