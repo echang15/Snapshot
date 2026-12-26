@@ -109,3 +109,22 @@ test('butterfly drop drives knees down before toes flare, and hand saves punch o
   assert.ok(gPose.glovePunch > 0.04 && gPose.twist < -0.05 && gloveOut(gPose) > 0.085);
   assert.ok(bPose.blockerPunch > 0.04 && bPose.blockerTilt > 0.1 && bPose.twist > 0.05 && blockerOut(bPose) > 0.085);
 });
+
+test('full-right goalie mirrors gloveTurn, recoil, and keeps hands attached to arms', () => {
+  const fr = { ...still, catchSide: -1 };
+  const pose = poseAt(null, fr, 0);
+  assert.equal(pose.catchSide, -1);
+  assert.ok(pose.glove[0] < -0.3 && pose.blocker[0] > 0.3);
+  assert.ok(gloveTurn(pose) > 1.8 && gloveTurn(pose) < 2.4, `unexpected full-right gloveTurn: ${gloveTurn(pose)}`);
+  for (const [kind, outcome] of [['show', { result: 'save', part: 'glove' }], ['sweep', { result: 'save', part: 'glove' }], ['up', { result: 'save', part: 'blocker' }]]) {
+    let last = react(pose, kind, 0, outcome);
+    for (let t = 1 / 60; t < 2.0; t += 1 / 60) {
+      const p = react(pose, kind, t, outcome), k = skeleton(p);
+      for (const part of PARTS) assert.ok(off(p, last, part) < 0.035, `full-right ${kind} ${part} at ${t}`);
+      for (const [h, at] of [['glove', gloveHand(p)], ['blocker', p.blocker]]) {
+        assert.ok(Math.hypot(k[h].wrist[0] - at[0], k[h].wrist[1] - at[1]) < 0.005, `full-right ${h} detached at ${t}`);
+      }
+      last = p;
+    }
+  }
+});

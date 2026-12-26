@@ -72,14 +72,15 @@ export class Goalie {
     return g;
   }
 
-  bones(k) {
-    return { torso: [k.hip, k.neck], upperBlocker: [k.blocker.shoulder, k.blocker.elbow], foreBlocker: [k.blocker.elbow, k.blocker.wrist],
-      upperGlove: [k.glove.shoulder, k.glove.elbow], foreGlove: [k.glove.elbow, k.glove.wrist] };
+  bones(k, cs = 1) {
+    const left = cs > 0 ? k.blocker : k.glove, right = cs > 0 ? k.glove : k.blocker;
+    return { torso: [k.hip, k.neck], upperBlocker: [left.shoulder, left.elbow], foreBlocker: [left.elbow, left.wrist],
+      upperGlove: [right.shoulder, right.elbow], foreGlove: [right.elbow, right.wrist] };
   }
 
   /** x, z: where he stands in the room. look: the point he watches, in the room. */
   update(pose, x, z, time, look) {
-    const P = this.part, b = pose.butterfly, clamp = THREE.MathUtils.clamp; // moves.js also sets nod, yaw, roll, twist, forward, gloveSnap, punch and tilt
+    const P = this.part, b = pose.butterfly, cs = pose.catchSide ?? 1, clamp = THREE.MathUtils.clamp; // moves.js also sets nod, yaw, roll, twist, forward, gloveSnap, punch and tilt
     const breath = Math.sin(time * 1.7) * 0.004 * (1 - b);
     x += pose.x;
     this.group.position.set(x, 0, z); this.group.scale.setScalar(pose.size);
@@ -110,6 +111,8 @@ export class Goalie {
       glovePunch: pose.glovePunch || 0, blockerPunch: pose.blockerPunch || 0, blockerTilt: pose.blockerTilt || 0, gloveSnap: pose.gloveSnap || 0,
     };
     const m = this.moving ??= { ...want, speed: {} };
+    if (this.cs !== undefined && this.cs !== cs) { m.glove = want.glove; m.speed.glove = 0; }
+    this.cs = cs;
     for (let left = rawDt; left > 0; left -= 1 / 120) {
       const dt = Math.min(left, 1 / 120);
       for (const n in want) {
@@ -158,17 +161,20 @@ export class Goalie {
     P.neck.position.copy(top); P.neck.quaternion.setFromUnitVectors(UP, along.divideScalar(tall)).multiply(new THREE.Quaternion().setFromAxisAngle(UP, (m.yaw + m.twist) / 2)); P.neck.scale.set(1, tall / 0.139, 1);
 
     const gOut = gloveOut(pose3D), bOut = blockerOut(pose3D);
+    P.glove.scale.set(cs * GLOVE, GLOVE, GLOVE);
     P.glove.position.set(pose.glove[0], pose.glove[1], gOut);
-    P.glove.rotation.set(-0.10 - m.gloveSnap * 0.42, -0.12 + m.gloveSnap * 0.34, m.glove + m.gloveSnap * 0.26);
+    P.glove.rotation.set(-0.10 - m.gloveSnap * 0.42, cs * (-0.12 + m.gloveSnap * 0.34), m.glove + cs * m.gloveSnap * 0.26);
+    P.blocker.scale.set(cs, 1, 1);
     P.blocker.position.set(pose.blocker[0], pose.blocker[1], bOut);
 
-    const heel = new THREE.Vector3(pose.bladeA[0], pose.bladeA[1] - 0.045, 0.185), grip = new THREE.Vector3(pose.blocker[0] + 0.005, pose.blocker[1], bOut - 0.030);
+    const heel = new THREE.Vector3(pose.bladeA[0], pose.bladeA[1] - 0.045, 0.185), grip = new THREE.Vector3(pose.blocker[0] + 0.005 * cs, pose.blocker[1], bOut - 0.030);
     const lie = grip.clone().sub(heel).normalize();
     P.stick.position.copy(heel); P.stick.quaternion.setFromUnitVectors(UP, lie);
-    P.blade.position.copy(heel); P.blade.rotation.set(-0.12, 0.05 - m.blockerTilt * 0.24, 0);
-    P.blocker.rotation.set(-0.05 - m.blockerPunch * 0.75, 0.10 - m.blockerTilt * 0.85, Math.atan2(-lie.x, lie.y) * 0.45 + m.blockerTilt * 0.32);
+    P.blade.scale.set(cs, 1, 1);
+    P.blade.position.copy(heel); P.blade.rotation.set(-0.12, cs * (0.05 - m.blockerTilt * 0.24), 0);
+    P.blocker.rotation.set(-0.05 - m.blockerPunch * 0.75, cs * (0.10 - m.blockerTilt * 0.85), Math.atan2(-lie.x, lie.y) * 0.45 + cs * m.blockerTilt * 0.32);
 
-    const now = this.bones(k);
+    const now = this.bones(k, cs);
     for (const r of this.rest) {
       const [a, e] = now[r.name].map(vec); if (r.name !== 'torso') a.y += breath * 0.5 + kneePump * 0.4;
       const seg = e.sub(a), len = seg.length(), turn = new THREE.Quaternion().setFromUnitVectors(r.dir, seg.divideScalar(len));

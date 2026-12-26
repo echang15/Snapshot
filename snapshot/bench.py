@@ -16,24 +16,32 @@ import numpy as np
 from . import calibrate, capture, config
 from .players import Invalid
 
-TASKS = {"view", "play", "lens", "auto", "align"}
+TASKS = {"view", "play", "lens", "auto", "align", "lag"}
 IDLE = 12  # seconds without the page asking for anything before the camera is let go
 
 
+def measure_lag_ms(samples):
+    """Median measured display lag in integer ms, clamped to valid config bounds."""
+    if not samples:
+        return None
+    return int(round(max(0.0, min(500.0, float(np.median(samples))))))
+
+
 class Bench:
-    def __init__(self, cfg, on_end=lambda: None):
-        self.cfg, self.on_end = cfg, on_end  # on_end runs, in the camera's thread, when a task finishes or is abandoned
+    def __init__(self, cfg, on_end=lambda: None, on_show=lambda what: None):
+        self.cfg, self.on_end, self.on_show = cfg, on_end, on_show  # on_end runs, in the camera's thread, when a task finishes or is abandoned
         self.thread, self.quit = None, threading.Event()
         self._reset(None, None)
 
     def _reset(self, camera, task):
         self.camera, self.task, self.state = camera, task, "opening" if camera else "off"
         self.gray, self.fps, self.message, self.views, self.found, self.averaged = None, 0.0, "", [], [], 0
+        self._lag_phase, self._lag_since, self._lag_base, self._lag_samples = "dark", 0.0, None, []
         self.asked = time.monotonic()
 
     def start(self, camera, task, size=None):
         """size: for align, the width and height of the window showing the pattern."""
-        if camera not in self.cfg["cameras"] or task not in TASKS or (task in ("auto", "align") and camera != "tarp"):
+        if camera not in self.cfg["cameras"] or task not in TASKS or (task in ("auto", "align", "lag") and camera != "tarp"):
             raise Invalid("Bad camera or task")
         if task == "align":
             cal, size = config.load_calibration(), window(size)
@@ -88,6 +96,8 @@ class Bench:
                 self.fps, since, n = n / (now - since), now, 0
             if self.task == "lens" and self._lens(gray):
                 return
+            if self.task == "lag" and self._lag(gray, now):
+                return
             if self.task in ("auto", "align"):
                 # A DLP projector draws its colours one after another, so average several frames.
                 g = gray.astype(np.float32)
@@ -101,6 +111,34 @@ class Bench:
                     calibrate.save_plane(self.cfg, "tarp", solved[0])
                     self.state, self.message = "done", f"Calibrated. Average error {solved[1] * 100:.1f} cm (under 1 cm is good)."
                     return
+
+    def _lag(self, gray, now):
+        """Flashes the game window black -> white 3 times and measures median ms until the tarp brightens."""
+        light = float(gray[::8, ::8].mean())
+        if self._lag_since == 0.0:
+            self._lag_since, self._lag_base = now, light
+            self.message = f"Measuring picture delay ({len(self._lag_samples) + 1} of 3)..."
+            return False
+        if self._lag_phase == "dark":
+            self._lag_base = 0.8 * self._lag_base + 0.2 * light
+            if now - self._lag_since >= 0.45:
+                self._lag_phase, self._lag_since = "white", time.perf_counter()
+                self.on_show("flash_white")
+            return False
+        if light >= self._lag_base + 20.0:
+            self._lag_samples.append((now - self._lag_since) * 1000.0)
+            if len(self._lag_samples) >= 3:
+                ms = measure_lag_ms(self._lag_samples)
+                change_settings(self.cfg, {"display_lag_ms": ms})
+                self.state, self.message = "done", f"Measured picture delay: {ms} ms (saved)."
+                return True
+            self._lag_phase, self._lag_since = "dark", now
+            self.on_show("flash_dark")
+            self.message = f"Measuring picture delay ({len(self._lag_samples) + 1} of 3)..."
+            return False
+        if now - self._lag_since > 1.2:
+            raise SystemExit("Couldn't see the flash on the tarp. Make sure the game window is visible on the projector with the IR filter off.")
+        return False
 
     def _align(self, gray):
         self.averaged += 1

@@ -113,8 +113,20 @@ h3 small { font-size: 20px; font-style: normal; font-weight: 500; letter-spacing
 #net circle.new { animation: land .8s cubic-bezier(.2, 1.6, .4, 1); transform-box: fill-box; transform-origin: center; stroke: #fff; stroke-width: 3; }
 @keyframes land { from { transform: scale(3); opacity: 0; } }
 #net text { fill: var(--soft); font: 600 18px "Barlow Condensed", sans-serif; text-anchor: middle; }
+#net .silhouette { fill: rgb(255 255 255 / .11); stroke: rgb(255 255 255 / .22); stroke-width: 1.5; }
 
-/* ---- Career */
+/* ---- Career & Today's leaderboard */
+#boardtoggle { font: 700 18px "Barlow Condensed", sans-serif; letter-spacing: .04em; text-transform: uppercase; color: var(--soft); background: rgb(0 0 0 / .35); border: 1px solid rgb(254 184 28 / .45); border-radius: 4px; padding: 4px 12px; cursor: pointer; }
+#boardtoggle:hover { background: rgb(254 184 28 / .22); color: var(--ink); }
+.boardhead, #leaders li { display: grid; grid-template-columns: 1fr 64px 66px 66px 66px; align-items: center; gap: 6px; padding: 8px 10px; }
+.boardhead { font-size: 18px; text-transform: uppercase; letter-spacing: .08em; color: var(--soft); border-bottom: 2px solid rgb(254 184 28 / .45); text-align: right; }
+.boardhead span:first-child { text-align: left; }
+#leaders { list-style: none; display: grid; }
+#leaders li { border-bottom: 1px solid rgb(255 255 255 / .09); font-size: 27px; text-align: right; }
+#leaders li .who { display: flex; align-items: center; gap: 10px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+#leaders li .rank { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 4px; background: rgb(254 184 28 / .2); color: var(--gold); font-style: italic; font-weight: 900; font-size: 20px; flex: none; }
+#leaders li b { color: var(--goal); font-style: italic; font-size: 32px; }
+#leaders li.on { background: linear-gradient(90deg, rgb(254 184 28 / .24), transparent); border-left: 5px solid var(--gold); }
 #stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .stat { min-width: 0; padding: 12px 16px 14px; background: rgb(0 0 0 / .32); border-bottom: 3px solid rgb(254 184 28 / .4); }
 .stat span { display: block; white-space: nowrap; font-size: 19px; text-transform: uppercase; letter-spacing: .1em; color: var(--soft); }

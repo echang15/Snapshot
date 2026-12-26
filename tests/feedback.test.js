@@ -23,4 +23,20 @@ test('targets favour weak spots and never repeat', () => {
 test('judges aim', () => {
   assert.ok(judge('five', 0.1, 0.2).hit); const m = judge('highGlove', 0.62, 0.5); assert.equal(m.hit, false); assert.match(m.text, /^17 in low of/);
   assert.equal(describe({ result: 'miss', net: { x: 1.0, y: 0.5 } }), '3 in wide right'); assert.equal(describe({ result: 'goal', net: { x: 0, y: 0.1 } }), 'Five-hole');
+  assert.equal(judge('highGlove', 0.62 + 0.20, 0.93, 0.27).hit, true);
+  assert.equal(judge('highGlove', 0.62 + 0.20, 0.93, 0.15).hit, false);
+});
+
+test('tracks velocity by zone and directional miss bias', () => {
+  const sample = [
+    ...many(4, { x: 0.6, y: 0.9, mph: 66, result: 'goal' }),
+    ...many(4, { x: -0.6, y: 0.9, mph: 54, result: 'save', part: 'blocker' }),
+    ...many(4, { x: -1.2, y: 0.5, mph: 58, result: 'miss' }),
+  ];
+  const s = summarize(sample), text = advice(s).join(' ');
+  assert.equal(s.zones.highGlove.avgMph, 66);
+  assert.equal(s.zones.highBlocker.avgMph, 54);
+  assert.equal(s.all.missLeft, 4);
+  assert.match(text, /mostly wide left/);
+  assert.match(text, /Hardest shot: high glove side \(66 mph vs 54 mph high blocker side\)/);
 });

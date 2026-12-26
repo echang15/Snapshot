@@ -191,4 +191,8 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #start { position: absolute; left: 14%; right: 14%; top: 24%; z-index: 2; padding: 2%; background: rgb(3 24 14 / .96); border-radius: calc(.4 * var(--u)); font-size: calc(1.8 * var(--u)); } #start p { margin-top: 1em; color: #d3e9dc; }
 #starts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1em; } #starts button { display: grid; gap: .3em; padding: 1.3em .8em; text-align: center; } #starts b { font-size: 1.8em; font-weight: 900; font-style: italic; text-transform: uppercase; color: #feb81c; line-height: 1; } #start button:focus-visible { outline: calc(.35 * var(--u)) solid #fff; }
 #cards h2 { grid-column: 1 / -1; margin: 0; } #cards h2:first-child { border: 0; padding: 0; }
-:is(#best, #start)[hidden] { display: none; } #best:not([hidden]) ~ #notice { top: 24%; }
+:is(#best, #start, #flash)[hidden] { display: none; } #best:not([hidden]) ~ #notice { top: 24%; }
+#flash { position: fixed; inset: 0; z-index: 12; background: #000; pointer-events: none; }
+#flash.white { background: #fff; }
+#netmap .mph { font-size: 10px; fill: #feb81c; font-weight: 700; }
+#netmap .silhouette { fill: rgba(255, 255, 255, .11); stroke: rgba(255, 255, 255, .20); stroke-width: 1.2; pointer-events: none; }

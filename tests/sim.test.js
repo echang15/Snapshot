@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { skeleton } from '../game/rig.js';
-import { FT, MPH, NET, LEVELS, SPOTS, RUSHES, spotPlace, spotDistance, toRoom, toRink, makeRush, makeShot, setStance, planSave, poseAt, hitPart, resolveShot, points, PRESETS, DIALS, dialsOf, goalieId, levelFor, saveRate } from '../game/sim.js';
+import { FT, MPH, NET, LEVELS, SPOTS, RUSHES, HANDS_MODE, spotPlace, spotDistance, toRoom, toRink, makeRush, makeOneTimer, makeShot, setStance, adaptStance, reboundStance, planSave, poseAt, hitPart, resolveShot, points, PRESETS, DIALS, dialsOf, goalieId, levelFor, saveRate } from '../game/sim.js';
 import { gloveHand } from '../game/rig.js';
 
 const venue = { puckToTarp: 15 * FT, puckX: 0, viewHeight: 2 * FT };
@@ -174,4 +174,59 @@ test('from the butterfly spot he covers the ice and leaves the top open', () => 
   const table = { standing: { low: goals('front', true), high: goals('front', false) }, butterfly: { low: goals('frontDown', true), high: goals('frontDown', false) } }; console.table(table);
   assert.equal(poseAt(null, setStance(LEVELS.college, rng(1), true), 0).butterfly, 1);
   assert.ok(table.butterfly.low < table.standing.low && table.butterfly.high > table.standing.high);
+});
+
+test('full-right goalie mirrors glove and blocker sides cleanly and stops shots symmetrically', () => {
+  assert.ok(HANDS_MODE.regular && HANDS_MODE.fullRight && HANDS_MODE.random);
+  const reg = setStance(LEVELS.college, () => 0.5, false, 'regular');
+  const fr = setStance(LEVELS.college, () => 0.5, false, 'fullRight');
+  assert.equal(reg.catchSide, 1); assert.equal(fr.catchSide, -1);
+  const pReg = poseAt(null, reg, 0), pFr = poseAt(null, fr, 0);
+  near(pFr.glove[0], -pReg.glove[0]); near(pFr.blocker[0], -pReg.blocker[0]);
+  near(pFr.bladeA[0], -pReg.bladeA[0]); near(pFr.bladeB[0], -pReg.bladeB[0]);
+  // A shot to shooter's left (-0.55) is glove side on full-right, blocker side on regular.
+  const leftShot = makeShot(front, -0.55, 0.95, 50 * MPH);
+  const planReg = planSave(LEVELS.pro, reg, () => front, leftShot, () => 0.5);
+  const planFr = planSave(LEVELS.pro, fr, () => front, leftShot, () => 0.5);
+  assert.equal(planReg.hand, 'blocker'); assert.equal(planFr.hand, 'glove');
+  // Hands stay attached to arms throughout a full-right save.
+  for (let t = 0; t <= 0.8; t += 0.05) {
+    const p = poseAt(planFr, fr, t), k = skeleton(p);
+    for (const [h, at] of [['glove', gloveHand(p)], ['blocker', p.blocker]]) {
+      assert.ok(Math.hypot(k[h].wrist[0] - at[0], k[h].wrist[1] - at[1]) < 0.005, `${h} detached at ${t}`);
+    }
+  }
+});
+
+test('adaptive goalie shades toward repeated shots and ignores scattered ones', () => {
+  const base = setStance(LEVELS.college, () => 0.5, false, 'regular');
+  const scattered = [{ net: { x: -0.6, y: 0.9 } }, { net: { x: 0.6, y: 0.2 } }, { net: { x: 0, y: 0.6 } }];
+  assert.equal(adaptStance(base, scattered, LEVELS.college).reading, undefined);
+  const clustered = [{ net: { x: 0.62, y: 0.96 } }, { net: { x: 0.58, y: 0.92 } }, { net: { x: 0.65, y: 1.0 } }, { net: { x: 0.55, y: 0.88 } }];
+  const read = adaptStance(base, clustered, LEVELS.pro);
+  assert.ok(read.x > base.x + 0.05, 'shifts stance toward shooter right');
+  assert.ok(read.gloveY > base.gloveY + 0.03, 'raises glove for high shots');
+  assert.equal(read.reading?.text, 'Reading high glove');
+  const readFr = adaptStance({ ...base, catchSide: -1 }, clustered, LEVELS.pro);
+  assert.equal(readFr.reading?.text, 'Reading high blocker');
+});
+
+test('cross-ice one-timer glides pass from the wing while the goalie T-pushes across the crease', () => {
+  const play = makeOneTimer(venue, LEVELS.college, 'left', rng(7));
+  assert.equal(play.side, 'left');
+  const p0 = play.passAt(0), p1 = play.passAt(play.passTime);
+  assert.ok(p0.z < p1.z && p1.arrived);
+  const g0 = play.at(0), gMid = play.at(play.passTime * 0.6), gEnd = play.at(play.end);
+  assert.ok(Math.hypot(gEnd.goalieX - g0.goalieX, gEnd.goalieZ - g0.goalieZ) > 0.4, 'goalie slides across crease');
+  assert.ok(gMid.spread > 0.1, `expected open legs while sliding, got ${gMid.spread}`);
+  assert.ok(gEnd.spread < 0.05, 'goalie settles once across');
+});
+
+test('reboundStance opens a follow-up stance after pad/blocker saves but not glove catches', () => {
+  const base = setStance(LEVELS.college, () => 0.5, false, 'regular');
+  const downPose = poseAt({ level: LEVELS.college, drop: true, shift: 0.25, style: 'butterfly', side: 1, react: 0 }, base, 0.5);
+  assert.equal(reboundStance({ result: 'save', part: 'glove' }, downPose, base), null);
+  assert.equal(reboundStance({ result: 'goal' }, downPose, base), null);
+  const rb = reboundStance({ result: 'save', part: 'pads' }, downPose, base);
+  assert.ok(rb && rb.rebound && rb.down > 0.5 && Math.abs(rb.x - downPose.x) < 1e-6);
 });

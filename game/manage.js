@@ -1,13 +1,19 @@
 // The monitor page's Manage panel: start and run games, choose and adjust players, and set things up. It only asks;
 // the game (main.js, `managed`) does the work, keeps its own rules, and sends back how things stand (controlOf in onair.js).
-import { SPOTS, WINGS, PRESETS, DIALS, dialsOf, goalieId, levelFor } from './sim.js';
+import { SPOTS, WINGS, HANDS_MODE, PRESETS, DIALS, dialsOf, goalieId, levelFor } from './sim.js';
 import { FACES, SKINS, VISORS } from './profile.js';
 import { GAMES } from './match.js';
 import { MODES } from './onair.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, set = {}, ...kids) => { const { on = {}, data = {}, ...rest } = set, e = Object.assign(document.createElement(tag), rest); Object.assign(e.dataset, data); for (const k in on) e.addEventListener(k, on[k]); e.append(...kids.filter((k) => k !== null && k !== undefined)); return e; };
-const TABS = { play: 'Play', players: 'Players', setup: 'Setup' }, ABOUT = { free: 'No clock', timed: 'Score all you can', shootout: 'Five tries, one on one', rush: 'Five tries down the wing', target: 'Ten shots at the rings', quick: 'Shoot on green', plan: '25 shots at weak spots' };
+const TABS = { play: 'Play', players: 'Players', setup: 'Setup' };
+const ABOUT = {
+  free: 'No clock', timed: 'Score all you can', shootout: 'Five tries, one on one', rush: 'Five tries down the wing',
+  oneTimer: 'Five cross-ice passes', rebound: 'Five shots + quick follow-ups',
+  target: 'Ten shots at the rings', corners: 'Hit all 4 corners in fewest shots', ladder: 'Ring shrinks 12% per hit',
+  quick: 'Shoot on green', plan: '25 shots at weak spots',
+};
 const PICTURE = [['brightness', 'Brightness', 40, 250], ['contrast', 'Contrast', 60, 160], ['colour', 'Colour', 0, 180], ['shadows', 'Shadow detail', 0, 100]], CORNERS = ['Top left', 'Top right', 'Bottom right', 'Bottom left'];
 
 /** send(act, more) asks the game to do something. Returns { update(state), toggle(open) }. */
@@ -36,12 +42,18 @@ export function manager(send) {
       row(
         c.busy ? button('pause', c.panel === 'go' ? 'Resume' : 'Pause', () => send('pause'), { cls: 'gold', off: s.replay || (!!c.panel && c.panel !== 'go') }) : null,
         skip ? button('go', skip, () => send('go')) : null,
+        c.canReplay ? button('replayLast', 'Replay last shot', () => send('replayLast')) : null,
         r?.state === 'over' ? button('again', 'Play again', () => send('again'), { cls: 'gold' }) : null,
         c.practise ? button('practise', c.practise, () => send('practise')) : null,
         c.busy ? careful('end', 'End game', 'Really end it?', () => send('end')) : button('next', 'Next shooter', () => send('next'))),
       title('Start a game'), el('div', { className: 'games' }, ...Object.entries(MODES).filter(([m]) => m !== 'match').map(([m, text]) => start(m, text))),
       title('Shoot from'), pick('spot', Object.fromEntries(Object.entries(SPOTS).map(([k, v]) => [k, v.label])), c.spot, (spot) => send('spot', { spot }), c.busy),
-      title('Rushes come from'), pick('side', { random: 'Random', left: 'Left', right: 'Right', alternate: 'Alternating' }, c.side, (side) => send('side', { side })),
+      title('Goalie catches'), pick('hand', HANDS_MODE, c.hand ?? 'regular', (hand) => send('hand', { hand }), c.busy),
+      title('Goalie behaviour & replays'), row(
+        button('adaptive', c.adaptive ? 'Adaptive reading: on' : 'Adaptive reading: off', () => send('adaptive', { on: !c.adaptive }), { on: !!c.adaptive }),
+        button('saveReplay', c.saveReplay ? 'Big-save replays: on' : 'Big-save replays: off', () => send('saveReplay', { on: !c.saveReplay }), { on: !!c.saveReplay }),
+      ),
+      title('Rushes & passes come from'), pick('side', { random: 'Random', left: 'Left', right: 'Right', alternate: 'Alternating' }, c.side, (side) => send('side', { side })),
       title('Match'), pick('game', Object.fromEntries(Object.entries(GAMES).map(([k, g]) => [k, g.label])), game, (g) => { game = g; draw(); }), el('p', { textContent: `${GAMES[game].about} Tap the players in shooting order.` }),
       row(...c.players.map((p) => { const at = lineup.indexOf(p.id); return button(`line-${p.id}`, at < 0 ? p.name : `${at + 1}. ${p.name}`, () => { lineup = at < 0 ? [...lineup, p.id] : lineup.filter((id) => id !== p.id); draw(); }, { on: at >= 0 }); })),
       row(c.busy ? careful('match', 'Start match', 'End this game?', begin, { cls: 'gold', off: lineup.length < 2 }) : button('match', 'Start match', begin, { cls: 'gold', off: lineup.length < 2 })),
@@ -73,9 +85,18 @@ export function manager(send) {
 
   function setup(c) {
     const a = c.align, names = { tarp: 'Tarp camera', side: 'Side camera', stick: 'Stick camera' }, on = cameras?.source === 'cameras', move = (key, text, by) => button(key, text, () => send('align', { by }));
+    const diag = cameras?.diagnostics;
+    const diagRows = diag ? Object.entries(names).filter(([k]) => diag.cameras?.[k]).map(([k, name]) => {
+      const d = diag.cameras[k], bits = [`${Math.round(d.fps || 0)} fps`, `thresh ${d.threshold}`];
+      if (d.last_area) bits.push(`blob ${Math.round(d.last_area)} px`);
+      if (d.last_ignored) bits.push(`ignored: ${d.last_ignored}`);
+      return el('p', { className: 'camera' }, el('b', { textContent: `${name} live` }), bits.join(' · '));
+    }) : [];
     return [
       title('Cameras'),
       ...(cameras ? Object.entries(names).map(([k, name]) => { const q = cameras.cameras[k]; return el('p', { className: 'camera' }, el('b', { textContent: name }), !q.enabled ? 'Not used' : { yes: 'Calibrated', no: 'Not calibrated yet', stale: 'Calibrate again: the room changed' }[q.calibrated] ?? '--'); }) : [el('p', { textContent: 'Checking...' })]),
+      ...diagRows,
+      diag?.last_ignored ? el('p', { className: 'camera' }, el('b', { textContent: 'Last filtered shot' }), diag.last_ignored) : null,
       row(button('cameras', on ? 'Turn cameras off' : 'Turn cameras on', () => source(on ? 'mouse' : 'cameras'), { cls: on ? '' : 'gold', off: !cameras || c.busy }), button('setup', 'Room, cameras and calibration', () => window.open('/setup.html', 'setup'))),
       cameraNote ? el('p', { className: 'bad', textContent: cameraNote }) : null,
       title('Line up the picture'),

@@ -273,3 +273,12 @@ def test_the_monitor_sees_what_the_game_shows(rig):
             await game.close()  # the game closes: the monitor goes off the air
             assert (await heard(monitor, "onair"))["state"] is None
     asyncio.run(main())
+
+
+def test_measure_lag_ms_bounds():
+    from snapshot.bench import measure_lag_ms
+    assert measure_lag_ms([]) is None
+    assert measure_lag_ms([48.2, 52.8, 120.0]) == 53
+    assert measure_lag_ms([-5.0, 0.0, 2.0]) == 0
+    assert measure_lag_ms([700.0, 620.0, 580.0]) == 500
+

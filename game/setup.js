@@ -74,13 +74,31 @@ function room(page) {
       const i = el('input', { type: 'number', step: 'any', value: get(path) }); inputs.set(path, i); return el('label', {}, name, i, unit, hint ? el('small', { textContent: hint }) : null);
     })));
   }
+  const measureLag = act('Measure picture delay', async () => {
+    if (!state.games) throw new Error('Open the game window on the projector first, then try again.');
+    note.textContent = 'Starting the tarp camera to flash and measure picture delay...';
+    await camera('tarp', 'lag', true);
+    for (let i = 0; i < 80; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      state = await api('GET');
+      const b = state.bench;
+      if (b.message) note.textContent = b.message;
+      if (b.state === 'done') {
+        inputs.get('display_lag_ms').value = state.display_lag_ms;
+        note.className = 'note good'; note.textContent = b.message || `Measured picture delay: ${state.display_lag_ms} ms.`;
+        return;
+      }
+      if (b.state === 'failed' || b.state === 'off') throw new Error(b.message || 'Measurement stopped.');
+    }
+    throw new Error('Timed out waiting for the flash measurement.');
+  }, note);
   page.append(el('div', { className: 'row' }, act('Save', async () => {
     const changes = {}, marks = [...state.marks];
     for (const [path, i] of inputs) { if (i.value === '') throw new Error('Fill in every measurement'); if (path.startsWith('mark')) marks[+path[4]] = +i.value; else changes[path] = +i.value; }
     if (state.cameras.side.enabled) changes.side_marks_ft = marks;
     state = await api('PATCH', '', changes); localStorage.setItem('snapshot.room', 'yes'); drawSteps(); note.className = 'note good';
     note.textContent = 'Saved.' + (inUse().some((c) => state.cameras[c].calibrated === 'stale') ? ' The picture or marks changed, so calibrate again.' : '');
-  }, note, 'main')), note);
+  }, note, 'main'), measureLag), note);
 }
 
 function cameras(page) {

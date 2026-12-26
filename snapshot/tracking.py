@@ -46,6 +46,8 @@ class PuckDetector:
         self.areas = cfg["min_area_px"], cfg["max_area_px"]
         self.background = None
         self.n = 0
+        self.last_area = 0
+        self.last_ignored = None
 
     def __call__(self, gray):
         if self.background is None or self.background.shape != gray.shape:
@@ -62,8 +64,16 @@ class PuckDetector:
             return []
         count, _, stats, centers = cv2.connectedComponentsWithStats(mask, connectivity=8)
         keep = [i for i in range(1, count) if self.areas[0] <= stats[i, cv2.CC_STAT_AREA] <= self.areas[1]]
-        if not keep or len(keep) > 40:  # 40+ blobs at once is a lighting change, not a puck
+        if not keep:
+            if count > 1:
+                biggest = max(int(stats[i, cv2.CC_STAT_AREA]) for i in range(1, count))
+                self.last_area = biggest
+                self.last_ignored = "too small" if biggest < self.areas[0] else "too big"
             return []
+        if len(keep) > 40:  # 40+ blobs at once is a lighting change, not a puck
+            self.last_ignored = f"lighting change ({len(keep)} blobs)"
+            return []
+        self.last_area = max(int(stats[i, cv2.CC_STAT_AREA]) for i in keep)
         return [tuple(map(float, p)) for p in self.to_plane(centers[keep])]
 
 
@@ -492,9 +502,21 @@ class ShotPipeline:
         self.fuser = ShotFuser(venue, "side" in self.trackers)
         if "stick" in self.trackers:
             self.trackers["tarp"].start_of = self.trackers["stick"].start_of
+        self._fps = {k: 0.0 for k in self.trackers}
+        self._since = {k: None for k in self.trackers}
+        self._frames = {k: 0 for k in self.trackers}
+        self.last_ignored = None
 
     def process(self, name, gray, t):
         """Safe to call from one thread per camera."""
+        since = self._since.get(name)
+        if since is None:
+            self._since[name], self._frames[name] = t, 1
+        else:
+            self._frames[name] = self._frames.get(name, 0) + 1
+            if t - since >= 0.5:
+                self._fps[name] = self._frames[name] / (t - since)
+                self._since[name], self._frames[name] = t, 0
         return self.trackers[name].process(gray, t)
 
     def fuse(self, found, now):
@@ -503,7 +525,21 @@ class ShotPipeline:
         elif isinstance(found, Impact):
             self.fuser.hit(found)
         message = self.fuser.poll(now)
+        if message and message["type"] == "unseen":
+            self.last_ignored = "release seen on side camera, no impact on tarp"
         if message is None and isinstance(found, Handled):
             at = {"x": None} if found.x is None else {"x": round(found.x, 3), "z": round(found.z, 3)}
             return {"type": "puck", **at, "age": round(max(0, now - found.t), 4)}
         return message
+
+    def diagnostics(self):
+        cams = {}
+        for name, tr in self.trackers.items():
+            det = getattr(tr, "detect", None)
+            cams[name] = {
+                "fps": round(self._fps.get(name, 0.0), 1),
+                "threshold": getattr(det, "threshold", getattr(tr, "threshold", None)),
+                "last_area": getattr(det, "last_area", 0),
+                "last_ignored": getattr(det, "last_ignored", None),
+            }
+        return {"cameras": cams, "shots": self.fuser.count, "last_ignored": self.last_ignored}

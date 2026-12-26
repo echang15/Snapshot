@@ -45,10 +45,16 @@
   </section>
 
   <section id="career" class="card">
-    <h2>Career</h2>
-    <div id="stats"></div>
-    <h3>Personal bests <small id="bestnote">at their difficulty, from here</small></h3>
-    <ol id="bests"></ol>
+    <h2><span id="careertitle">Career</span><button id="boardtoggle" type="button" hidden>Today’s board (L)</button></h2>
+    <div id="careerbody">
+      <div id="stats"></div>
+      <h3>Personal bests <small id="bestnote">at their difficulty, from here</small></h3>
+      <ol id="bests"></ol>
+    </div>
+    <div id="boardbody" hidden>
+      <div class="boardhead"><span>Player</span><span>Goals</span><span>Top</span><span>S%</span><span>Streak</span></div>
+      <ol id="leaders"></ol>
+    </div>
   </section>
 
   <footer id="ticker">

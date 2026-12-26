@@ -21,23 +21,23 @@ const pulse = (t, rise = 0.075, fall = 0.26) => (t <= 0 ? 0 : smooth(t / rise) *
 /** Immediate physical recoil at contact (t = 0) before the deliberate post-shot reaction begins. */
 function recoil(pose, outcome, t) {
   if (!outcome || t <= 0 || t > 1.8) return pose;
-  const p = { ...pose }, { result, part, net } = outcome;
+  const p = { ...pose }, cs = pose.catchSide ?? 1, { result, part, net } = outcome;
   const shift = (k, dx, dy) => { p[k] = [p[k][0] + dx, p[k][1] + dy]; };
   const add = (k, v) => { p[k] = (p[k] || 0) + v; };
   if (part === 'glove') {
     const k = pulse(t, 0.065, 0.24);
-    add('glovePunch', -0.075 * k); add('gloveSnap', 0.36 * k); add('twist', 0.09 * k); add('yaw', 0.16 * k);
-    shift('glove', 0.014 * k, 0.024 * k);
+    add('glovePunch', -0.075 * k); add('gloveSnap', 0.36 * k); add('twist', cs * 0.09 * k); add('yaw', cs * 0.16 * k);
+    shift('glove', cs * 0.014 * k, 0.024 * k);
   } else if (part === 'blocker') {
     const k = pulse(t, 0.065, 0.22);
-    add('blockerPunch', -0.065 * k); add('blockerTilt', 0.32 * k); add('twist', -0.10 * k); add('yaw', -0.22 * k);
-    shift('blocker', -0.018 * k, 0.016 * k); shift('bladeA', -0.012 * k, 0.022 * k); shift('bladeB', -0.012 * k, 0.022 * k);
+    add('blockerPunch', -0.065 * k); add('blockerTilt', 0.32 * k); add('twist', -cs * 0.10 * k); add('yaw', -cs * 0.22 * k);
+    shift('blocker', -cs * 0.018 * k, 0.016 * k); shift('bladeA', -cs * 0.012 * k, 0.022 * k); shift('bladeB', -cs * 0.012 * k, 0.022 * k);
   } else if (part === 'body' || part === 'arm') {
     // Absorbs the shot into the chest, hunches shoulders and tucks elbows inward to smother the rebound.
     const k = pulse(t, 0.075, 0.28);
     add('forward', -0.055 * k); add('nod', 0.24 * k);
     shift('neck', 0, -0.022 * k); shift('head', 0, -0.026 * k);
-    shift('glove', -0.042 * k, -0.018 * k); shift('blocker', 0.038 * k, -0.018 * k);
+    shift('glove', -cs * 0.042 * k, -0.018 * k); shift('blocker', cs * 0.038 * k, -0.018 * k);
   } else if (part === 'mask') {
     const k = pulse(t, 0.06, 0.30);
     add('nod', -0.25 * k); add('roll', Math.sin(t * 28) * 0.13 * k); add('forward', -0.035 * k);
@@ -61,7 +61,7 @@ export function react(pose, kind, t, outcome) {
 }
 function reacting(pose, kind, t) {
   const w = smooth((t - 0.35) / 0.45); if (!kind || w <= 0) return pose;
-  const p = { ...pose }, add = (k, x, y) => { p[k] = [p[k][0] + x * w, p[k][1] + y * w]; };
+  const p = { ...pose }, cs = pose.catchSide ?? 1, add = (k, x, y) => { p[k] = [p[k][0] + x * w, p[k][1] + y * w]; };
   const bumpA = (k, v) => { p[k] = (p[k] || 0) + v; };
   // Realistic two-stage butterfly recovery: plants one skate first, drives hips up over it, then brings the second pad off the ice.
   const rise = (to) => {
@@ -82,15 +82,15 @@ function reacting(pose, kind, t) {
     // Ease out save punches/twists as he recovers back to ready.
     p.glovePunch = (p.glovePunch || 0) * (1 - uBody); p.blockerPunch = (p.blockerPunch || 0) * (1 - uBody); p.blockerTilt = (p.blockerTilt || 0) * (1 - uBody);
   };
-  if (kind === 'slump') { add('head', 0, -0.035); add('neck', 0, -0.03); add('glove', -0.12, -0.03); add('blocker', 0.04, -0.06); bumpA('nod', 0.12 * w); return overlay(p, 'sad', t - 0.35, w, SAD); }
+  if (kind === 'slump') { add('head', 0, -0.035); add('neck', 0, -0.03); add('glove', -cs * 0.12, -0.03); add('blocker', cs * 0.04, -0.06); bumpA('nod', 0.12 * w); return overlay(p, 'sad', t - 0.35, w, SAD); }
   else if (kind === 'look') { const u = w * (1 - smooth((t - 1.5) / 0.5)); bumpA('yaw', 0.75 * u); bumpA('twist', 0.26 * u); bumpA('roll', -0.1 * u); bumpA('nod', 0.2 * w); rise(0.4); }
   else if (kind === 'shake') { rise(1); return overlay(p, 'sad', t + 1.2, w, SAD); } // the part where he shakes his head
-  else if (kind === 'slam') { const k = bump(t, 0.4, 0.85); add('blocker', 0.02, 0.24 * k); p.bladeA = [p.bladeA[0], p.bladeA[1] + 0.24 * k]; p.bladeB = [p.bladeB[0], p.bladeB[1] + 0.24 * k]; bumpA('nod', 0.35 * w); }
-  else if (kind === 'show') { add('glove', 0.02, 0.17); bumpA('gloveSnap', 0.24 * w); bumpA('nod', -0.08 * w); rise(1); return overlay(p, 'joy', t - 0.5, w * fade(t - 0.35, lengthOf('joy')), JOY); }
+  else if (kind === 'slam') { const k = bump(t, 0.4, 0.85); add('blocker', cs * 0.02, 0.24 * k); p.bladeA = [p.bladeA[0], p.bladeA[1] + 0.24 * k]; p.bladeB = [p.bladeB[0], p.bladeB[1] + 0.24 * k]; bumpA('nod', 0.35 * w); }
+  else if (kind === 'show') { add('glove', cs * 0.02, 0.17); bumpA('gloveSnap', 0.24 * w); bumpA('nod', -0.08 * w); rise(1); return overlay(p, 'joy', t - 0.5, w * fade(t - 0.35, lengthOf('joy')), JOY); }
   else if (kind === 'sweep') {
     const u = smooth((t - 0.35) / 0.65), a = u * 6.283, f = Math.sin(u * Math.PI);
-    p.glove = [p.glove[0] - (1 - Math.cos(a)) * 0.065, p.glove[1] + Math.sin(a) * 0.13];
-    bumpA('gloveSnap', 0.38 * f); bumpA('twist', -0.14 * f); bumpA('roll', -0.08 * f);
+    p.glove = [p.glove[0] - cs * (1 - Math.cos(a)) * 0.065, p.glove[1] + Math.sin(a) * 0.13];
+    bumpA('gloveSnap', 0.38 * f); bumpA('twist', -cs * 0.14 * f); bumpA('roll', -cs * 0.08 * f);
     rise(1); return overlay(p, 'joy', t - 0.5, w * fade(t - 0.35, lengthOf('joy')), JOY);
   }
   else if (kind === 'up') rise(1);

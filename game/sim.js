@@ -119,6 +119,8 @@ export function toRink(p, x, z) {
 export const RUSHES = { shootout: 'Shootout', rush: 'Rush' };
 /** Which wing a rush comes down, as the shooter sees it. */
 export const WINGS = { random: 'random', left: 'left', right: 'right', alternate: 'alternating' };
+/** Which hand the goalie catches with. Regular: catches left (shooter's right). Full right: catches right (shooter's left). */
+export const HANDS_MODE = { regular: 'Regular', fullRight: 'Full right', random: 'Random' };
 /** The wing for an attempt, counted from 1: 'left', 'right', or null to leave it to chance. Alternating starts on the left. */
 export const sideFor = (choice, attempt) => (choice === 'alternate' ? (attempt % 2 ? 'left' : 'right') : choice === 'random' ? null : choice);
 const CLOSEST = 19 * FT; // the tarp is 15 ft away, so he can't be nearer than that
@@ -154,6 +156,39 @@ export function makeRush(kind, venue, level, rng = Math.random, side = null) {
   };
   let end = 0; while (Math.hypot(...me(end)) > CLOSEST) end += 0.01;
   return { kind, at, end, side: s < 0 ? 'left' : 'right' };
+}
+
+/**
+ * A cross-ice pass from one wing to the shooter in the opposite slot. The goalie starts square
+ * to the passer and T-pushes across the crease once the pass leaves; shooting on arrival catches him moving.
+ */
+export function makeOneTimer(venue, level, side = null, rng = Math.random) {
+  const s = side ? (side === 'left' ? -1 : 1) : (rng() < 0.5 ? -1 : 1); // which wing the pass starts from
+  const me = [-s * 9 * FT, 23 * FT], passer = [s * 14 * FT, 17 * FT], passTime = 0.88;
+  const startD = Math.hypot(...passer), endD = Math.hypot(...me), depth = 3.2 * FT;
+  const fromG = [passer[0] / startD * depth, passer[1] / startD * depth];
+  const toG = [me[0] / endD * depth, me[1] / endD * depth];
+  const pushDist = Math.hypot(toG[0] - fromG[0], toG[1] - fromG[1]);
+  const delay = 0.12 + level.lag * 0.55, speed = Math.max(0.95, level.slide * 1.45);
+  const him = (t) => {
+    const move = Math.max(0, t - delay);
+    const u = smooth(clamp(move * speed / (pushDist || 1), 0, 1));
+    return [mix(fromG[0], toG[0], u), mix(fromG[1], toG[1], u)];
+  };
+  const at = (t) => {
+    const now = him(t), before = him(t - 0.04), place = layout(venue, me[0], me[1], 0, now);
+    place.goalieZ = Math.min(place.goalieZ, 0);
+    place.spread = clamp(Math.hypot(now[0] - before[0], (now[1] - before[1]) * 0.2) / 0.04 / 1.4, 0, 1);
+    return place;
+  };
+  const base = at(0);
+  const [p0x, p0z] = toRoom(base, passer[0], passer[1]);
+  const [p1x, p1z] = [venue.puckX, venue.puckToTarp - 0.4];
+  const passAt = (t) => {
+    const u = clamp(t / passTime, 0, 1);
+    return { x: mix(p0x, p1x, u), y: PUCK.halfH, z: mix(p0z, p1z, u), u, arrived: t >= passTime };
+  };
+  return { kind: 'oneTimer', side: s < 0 ? 'left' : 'right', passTime, end: 3.2, at, passAt };
 }
 
 /**
@@ -213,10 +248,66 @@ export const SIZE = { head: 0.112, torso: 0.19, hips: 0.142, thigh: 0.118, shoul
 
 export const STICK = 0.80; // blade to blocker hand, m
 
-/** The set position he holds before a shot, relative to being square. Varied so the openings change. wide: -1 upright, 1 low and wide. down: already in the butterfly. */
-export function setStance(level, rng = Math.random, down = false) {
+/** The set position he holds before a shot, relative to being square. Varied so the openings change. wide: -1 upright, 1 low and wide. down: already in the butterfly. hand: 'regular' | 'fullRight' | 'random'. */
+export function setStance(level, rng = Math.random, down = false, hand = 'regular') {
   const r = () => rng() * 2 - 1;
-  return { size: level.size, x: r() * level.drift, gloveY: r() * 0.12, blockerY: r() * 0.10, wide: r(), traffic: (r() < 0 ? -1 : 1) * (0.12 + 0.38 * rng()), down: +down };
+  const catchSide = hand === 'fullRight' ? -1 : hand === 'random' ? (rng() < 0.5 ? 1 : -1) : 1;
+  return { size: level.size, x: r() * level.drift, gloveY: r() * 0.12, blockerY: r() * 0.10, wide: r(), traffic: (r() < 0 ? -1 : 1) * (0.12 + 0.38 * rng()), down: +down, catchSide };
+}
+
+/**
+ * Adaptive reading: after 3+ recent on-net shots clustered to one side or height, the goalie subtly
+ * cheats his stance toward the shooter's favorite spot and records what he is reading.
+ */
+export function adaptStance(stance, recent, level) {
+  if (!recent?.length) return stance;
+  const on = recent.filter((s) => s?.net && Math.abs(s.net.x) <= NET.halfW + 0.08 && s.net.y >= 0 && s.net.y <= NET.h + 0.08).slice(-6);
+  if (on.length < 3) return stance;
+  const avgX = on.reduce((t, s) => t + s.net.x, 0) / on.length;
+  const avgY = on.reduce((t, s) => t + s.net.y, 0) / on.length;
+  const leftShare = on.filter((s) => s.net.x < -0.18).length / on.length;
+  const rightShare = on.filter((s) => s.net.x > 0.18).length / on.length;
+  const highShare = on.filter((s) => s.net.y > 0.72).length / on.length;
+  const lowShare = on.filter((s) => s.net.y < 0.44).length / on.length;
+  const readSide = leftShare >= 0.65 || avgX < -0.32 ? -1 : rightShare >= 0.65 || avgX > 0.32 ? 1 : 0;
+  const readHeight = highShare >= 0.65 || avgY > 0.80 ? 'high' : lowShare >= 0.65 || avgY < 0.38 ? 'low' : null;
+  if (!readSide && !readHeight) return stance;
+  const skill = 0.55 + 0.45 * (1 - clamp(((level?.drift ?? 0.15) - 0.05) / 0.45, 0, 1));
+  const next = { ...stance };
+  const cs = stance.catchSide ?? 1;
+  if (readSide) next.x = clamp(stance.x + clamp(avgX * 0.24 * skill, -0.14, 0.14), -0.38, 0.38);
+  if (readHeight === 'high') {
+    next.gloveY = clamp((stance.gloveY || 0) + 0.065 * skill, -0.12, 0.14);
+    next.blockerY = clamp((stance.blockerY || 0) + 0.055 * skill, -0.10, 0.13);
+    next.wide = Math.min(stance.wide || 0, -0.25);
+  } else if (readHeight === 'low') {
+    next.gloveY = clamp((stance.gloveY || 0) - 0.045 * skill, -0.12, 0.14);
+    next.blockerY = clamp((stance.blockerY || 0) - 0.045 * skill, -0.10, 0.13);
+    next.wide = Math.max(stance.wide || 0, 0.45);
+  }
+  const sideLabel = readSide ? (readSide * cs > 0 ? 'glove' : 'blocker') : null;
+  const text = readHeight && sideLabel ? `Reading ${readHeight} ${sideLabel}` : readHeight ? `Cheating ${readHeight}` : `Shading ${sideLabel} side`;
+  next.reading = { side: readSide || null, height: readHeight, text };
+  return next;
+}
+
+/**
+ * Live rebound stance immediately after a non-glove save: the goalie starts from where he ended
+ * the first shot (often still down in the butterfly or off-angle) for a quick second-chance shot.
+ */
+export function reboundStance(outcome, pose, stance) {
+  if (!outcome || outcome.result !== 'save' || outcome.part === 'glove' || outcome.part === 'mask') return null;
+  return {
+    size: stance.size ?? pose.size ?? 1,
+    x: clamp(pose.x ?? stance.x ?? 0, -0.55, 0.55),
+    gloveY: stance.gloveY || 0,
+    blockerY: stance.blockerY || 0,
+    wide: stance.wide || 0,
+    traffic: stance.traffic || 0,
+    down: clamp(pose.butterfly ?? stance.down ?? 0, 0, 1),
+    catchSide: stance.catchSide ?? pose.catchSide ?? 1,
+    rebound: true,
+  };
 }
 
 /** The layout with what he was already doing (see guard.js), t seconds after the puck left. He never comes out past the tarp. */
@@ -248,6 +339,7 @@ export function planSave(level, stance, placeAt, shot, rng = Math.random) {
   const n = () => (rng() + rng() + rng() - 1.5) / 1.5 * 2 * level.noise;
   const read = [p.x + n(), Math.max(0.02, p.y + n())];
   const rel = read[0] - stance.x - coast(stance, level.react);
+  const cs = stance.catchSide ?? 1;
   // Through traffic he picks the puck up late: the more the skater covers his sight line, the later.
   const hidden = placeAt(0).trafficZ === undefined ? 0 : 0.13 + 0.24 * clamp(1 - (Math.abs(stance.traffic || 0) - 0.15) / 0.45, 0, 1);
   const drop = read[1] < 0.45 * level.size, far = Math.abs(rel) / level.size, luck = rng();
@@ -255,7 +347,7 @@ export function planSave(level, stance, placeAt, shot, rng = Math.random) {
   return {
     style, side: rel < 0 ? -1 : 1, level, stance, read, react: level.react + hidden,
     drop,
-    hand: read[1] > 0.22 * level.size && Math.abs(rel) > 0.12 ? (rel > 0 ? 'glove' : 'blocker') : null,
+    hand: read[1] > 0.22 * level.size && Math.abs(rel) > 0.12 ? (rel * cs > 0 ? 'glove' : 'blocker') : null,
     shift: clamp(rel, -0.45, 0.45),
   };
 }
@@ -267,7 +359,7 @@ export function settleTime(outcome, plan) {
 
 /** His pose t seconds after release. pose.x is relative to the layout's goalieX. */
 export function poseAt(plan, stance, t, spread = 0) {
-  const level = plan?.level;
+  const level = plan?.level, cs = stance.catchSide ?? 1;
   const dt = plan ? Math.max(0, t - (plan.react ?? level.react)) : 0;
   const fell = clamp((stance.down || 0) + (stance.falling && plan ? t / level.drop : 0), 0, 1); // he may be down already, on a fake
   const raw = clamp(fell + (plan?.drop ? dt / level.drop : 0), 0, 1), u = smooth(raw);
@@ -276,7 +368,7 @@ export function poseAt(plan, stance, t, spread = 0) {
   const uHip = smooth(Math.min(1, raw * 1.02)), uTorso = smooth(Math.max(0, (raw - 0.08) / 0.92)), uHands = smooth(Math.max(0, (raw - 0.05) / 0.95));
   const uKick = smooth(Math.min(1, raw * 1.08));
   const style = plan?.drop ? plan.style : 'butterfly', side = plan?.side || 1;
-  const pose = {}, down = plan?.drop ? downPose(style, side) : BUTTERFLY, w = (stance.wide || 0) * (1 - u);
+  const pose = { catchSide: cs }, down = plan?.drop ? downPose(style, side) : BUTTERFLY, w = (stance.wide || 0) * (1 - u);
   const stage = (k) => {
     if (k === 'lPadTop' || k === 'rPadTop') return uKnee;
     if (k === 'lPadToe') return style === 'kick' && side < 0 ? uKick : uFlare;
@@ -286,7 +378,10 @@ export function poseAt(plan, stance, t, spread = 0) {
     if (k === 'glove' || k === 'blocker') return uHands;
     return u;
   };
-  for (const k in READY) pose[k] = mix2(READY[k], down[k], stage(k));
+  for (const k in READY) {
+    const p = mix2(READY[k], down[k], stage(k));
+    pose[k] = cs < 0 && (k === 'glove' || k === 'blocker' || k === 'bladeA' || k === 'bladeB') ? [-p[0], p[1]] : p;
+  }
   // Subtle five-hole knee pinch as the knees drive down toward the ice.
   const pinch = Math.sin(uKnee * Math.PI) * (1 - fell);
   if (pinch > 1e-4) {
@@ -296,7 +391,7 @@ export function poseAt(plan, stance, t, spread = 0) {
   pose.downL = pose.downR = u;
   if (style === 'half' && plan?.drop) pose[side > 0 ? 'downL' : 'downR'] = u * 0.14;
   pose.lPadToe[0] -= 0.035 * w; pose.rPadToe[0] += 0.035 * w; for (const k of ['hip', 'neck', 'head']) pose[k][1] -= 0.02 * w;
-  if (spread) for (const [k, dx, dy] of [['lPadTop', -0.05, -0.03], ['lPadToe', -0.13, 0], ['rPadTop', 0.05, -0.03], ['rPadToe', 0.13, 0], ['hip', 0, -0.04], ['neck', 0, -0.04], ['head', 0, -0.04], ['bladeA', -0.07, 0.03], ['bladeB', -0.07, 0.03]]) {
+  if (spread) for (const [k, dx, dy] of [['lPadTop', -0.05, -0.03], ['lPadToe', -0.13, 0], ['rPadTop', 0.05, -0.03], ['rPadToe', 0.13, 0], ['hip', 0, -0.04], ['neck', 0, -0.04], ['head', 0, -0.04], ['bladeA', -0.07 * cs, 0.03], ['bladeB', -0.07 * cs, 0.03]]) {
     pose[k][0] += dx * spread * (1 - u); pose[k][1] += dy * spread * (1 - u);
   }
   pose.glove[1] += stance.gloveY;
@@ -321,13 +416,13 @@ export function poseAt(plan, stance, t, spread = 0) {
         const lin = Math.min(1, level.hand * dt / d), move = mix(lin, smooth(lin), 0.25);
         pose[plan.hand] = mix2(from, to, move);
         // Natural forearm sweep arc on high glove reaches.
-        if (plan.hand === 'glove') pose.glove[0] += Math.sin(move * Math.PI) * 0.016 * clamp((to[1] - from[1]) / 0.35, 0, 1);
+        if (plan.hand === 'glove') pose.glove[0] += cs * Math.sin(move * Math.PI) * 0.016 * clamp((to[1] - from[1]) / 0.35, 0, 1);
       }
       const reach = clamp(d / 0.45, 0.35, 1);
       if (plan.hand === 'glove') {
-        twist -= 0.22 * engage * reach; forward = Math.max(forward, 0.045 * engage); glovePunch = 0.09 * engage;
+        twist -= cs * 0.22 * engage * reach; forward = Math.max(forward, 0.045 * engage); glovePunch = 0.09 * engage;
       } else {
-        twist += 0.24 * engage * reach; forward = Math.max(forward, 0.045 * engage); blockerPunch = 0.10 * engage; blockerTilt = 0.34 * engage;
+        twist += cs * 0.24 * engage * reach; forward = Math.max(forward, 0.045 * engage); blockerPunch = 0.10 * engage; blockerTilt = 0.34 * engage;
       }
     }
   }

@@ -111,7 +111,7 @@ class Tracking:
     """The cameras looking for shots. Can be turned on and off while the game runs."""
 
     def __init__(self, cfg, hub):
-        self.cfg, self.hub, self.threads = cfg, hub, []
+        self.cfg, self.hub, self.threads, self.pipe = cfg, hub, [], None
 
     def start(self):
         self.stop()
@@ -132,6 +132,7 @@ class Tracking:
             for th in threads:
                 th.cap.release()
             raise
+        self.pipe = pipe
         self.threads = threads
         for th in threads:
             th.start()
@@ -142,6 +143,10 @@ class Tracking:
         for th in self.threads:
             th.join(3)
         self.threads = []
+        self.pipe = None
+
+    def diagnostics(self):
+        return self.pipe.diagnostics() if self.pipe else None
 
 
 def run_replay(cfg, hub, name):
@@ -227,6 +232,8 @@ def setup_routes(cfg, hub, tracking):
         hub.show(None)
         if bench.task == "align" and bench.state == "done":
             hub.send({"type": "screen", "screen": calibrate.screen(cfg)})
+        elif bench.task == "lag" and bench.state == "done":
+            hub.send({"type": "venue"})
         if bench.state != "off" or not resume:  # finished, or nothing to go back to
             return
         resume = False
@@ -236,7 +243,7 @@ def setup_routes(cfg, hub, tracking):
         except SystemExit as e:
             print(e)
 
-    bench = Bench(cfg, bench_ended)
+    bench = Bench(cfg, bench_ended, hub.show)
 
     def borrow():
         nonlocal resume
@@ -247,7 +254,7 @@ def setup_routes(cfg, hub, tracking):
         bench.stop()
 
     def state():
-        return {**settings(cfg), "source": hub.source, "bench": bench.status(),
+        return {**settings(cfg), "source": hub.source, "bench": bench.status(), "diagnostics": tracking.diagnostics(),
                 "games": sum(page == "game" for page in hub.clients.values()), "showing": hub.showing}
 
     async def read(_):
@@ -278,7 +285,7 @@ def setup_routes(cfg, hub, tracking):
 
         def go():
             borrow()
-            hub.show({"auto": "pattern", "align": "whole"}.get(d.get("task")) if d.get("show") else None)
+            hub.show({"auto": "pattern", "align": "whole", "lag": "flash_dark"}.get(d.get("task")) if d.get("show") else None)
             if d.get("task") is not None:
                 try:
                     bench.start(d.get("camera"), d["task"], d.get("size"))

@@ -1,33 +1,68 @@
-// Slow-motion replays of goals in the shootout and rush, from a camera on the ice, above the net or
-// chasing the puck. Everything is drawn as it was, only slower and from somewhere else.
+// Slow-motion replays of goals, big saves, and on-demand last shots, from a camera on the ice,
+// above the net or chasing the puck. Everything is drawn as it was, only slower and from somewhere else.
 import * as THREE from 'three';
 import { NET, toRoom, toRink } from './sim.js';
 
-const ANGLES = ['corner', 'above', 'chase'], LEAD = 0.12, AFTER = 0.75; // seconds shown before the shot and after the goal
+const ANGLES = ['corner', 'above', 'chase'], LEAD = 0.12, AFTER = 0.75; // seconds shown before the shot and after the decision
 let last = null;
+
+/** Saves worth an automatic slow-motion replay: glove snags, blocker punches, and pad kick saves. */
+export function isBigSave(outcome, plan) {
+  return outcome?.result === 'save' && (outcome.part === 'glove' || outcome.part === 'blocker' || (outcome.part === 'pads' && plan?.style === 'kick'));
+}
 
 export class Replay {
   /** shot: the finished shot, with `path`: where the loose puck went, as { t, trip, at } in rink coordinates. */
-  constructor(shot, from) {
-    this.shot = shot; this.from = from; this.t = Math.max(-LEAD, -from); this.goal = shot.outcome.t; this.end = Math.min(this.goal + AFTER, shot.path.at(-1).t); this.real = 0;
+  constructor(shot, from = 0, label = null) {
+    this.shot = shot; this.from = from || 0; this.t = from > 0 ? Math.max(-LEAD, -from) : 0;
+    this.goal = shot.outcome.t;
+    const lastPath = shot.path?.at(-1)?.t ?? this.goal;
+    this.end = Math.min(this.goal + AFTER, Math.max(this.goal + 0.55, lastPath));
+    this.real = 0;
     const list = ANGLES.filter((a) => a !== last); this.angle = last = list[Math.random() * list.length | 0];
-    this.side = Math.sign(shot.outcome.net.x) || 1; this.aim = null;
+    this.side = Math.sign(shot.outcome.net?.x || shot.outcome.point?.x || 1) || 1; this.aim = null;
+    this.label = label || (shot.outcome.result === 'goal' ? 'GOAL REPLAY' : shot.outcome.result === 'save' ? 'SAVE REPLAY' : 'REPLAY');
   }
 
   get done() { return this.t >= this.end; }
 
   tick(dt) {
-    const near = this.t - this.goal; // to the goal line
+    const near = this.t - this.goal; // to the save or goal line
     this.dt = dt * (near < -0.28 ? 0.45 : near < 0.16 ? 0.14 : 0.35); this.t = Math.min(this.end, this.t + this.dt); this.real += dt;
   }
 
   /** Skating time at the moment shown, and where the puck was, in rink coordinates. */
   now() {
     const { shot: s, t } = this;
-    if (t <= this.goal) { const trip = this.from + t, place = s.placeAt(t), p = s.shot.at(Math.max(0, t)), [x, z] = toRink(place, p.x, p.z); return { trip, puck: new THREE.Vector3(x, p.y, z) }; }
+    if (t <= this.goal) {
+      const trip = this.from + t, place = s.placeAt(t), p = s.shot.at(Math.max(0, t)), [x, z] = toRink(place, p.x, p.z);
+      return { trip, puck: new THREE.Vector3(x, p.y, z), caught: false };
+    }
+    if (s.outcome.part === 'glove' && s.outcome.result === 'save') {
+      const p = s.outcome.point, place = s.placeAt(this.goal), [x, z] = toRink(place, p.x, p.z);
+      return { trip: this.from + this.goal, puck: new THREE.Vector3(x, p.y, z), caught: true };
+    }
+    if (!s.path?.length) {
+      const p = s.shot.at(this.goal), place = s.placeAt(this.goal), [x, z] = toRink(place, p.x, p.z);
+      return { trip: this.from + this.goal, puck: new THREE.Vector3(x, p.y, z), caught: false };
+    }
     let i = 1; while (i < s.path.length - 1 && s.path[i].t < t) i++;
-    const a = s.path[i - 1], b = s.path[i], u = b.t > a.t ? Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t))) : 1;
-    return { trip: a.trip + (b.trip - a.trip) * u, puck: a.at.clone().lerp(b.at, u) };
+    const a = s.path[Math.max(0, i - 1)], b = s.path[Math.min(s.path.length - 1, i)];
+    const u = b.t > a.t ? Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t))) : 1;
+    return { trip: a.trip + (b.trip - a.trip) * u, puck: a.at.clone().lerp(b.at, u), caught: false };
+  }
+
+  /** Puck flight arc points in room coordinates up to the current replay moment, for tracing the shot. */
+  arc(place) {
+    const end = Math.min(this.t, this.goal);
+    if (end <= 0.01) return [];
+    const pts = [], steps = 28;
+    for (let i = 0; i <= steps; i++) {
+      const u = (i / steps) * end, p = this.shot.shot.at(u);
+      const pl = this.shot.placeAt(u), [rx, rz] = toRink(pl, p.x, p.z), [x, z] = toRoom(place, rx, rz);
+      pts.push({ x, y: p.y, z });
+    }
+    return pts;
   }
 
   /** Points the camera. place: how the rink lies in the room right now. Returns its distance from the net. */

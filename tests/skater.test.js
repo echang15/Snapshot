@@ -4,7 +4,7 @@ import { register } from 'node:module';
 
 const threeUrl = new URL('../game/vendor/three.module.js', import.meta.url).href;
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, n) { return s === 'three' ? { shortCircuit: true, url: ${JSON.stringify(threeUrl)} } : n(s, c); }`));
-const { skating, stopping, arriving, shooting, ready, celebrating } = await import('../game/skater.js');
+const { skating, stopping, arriving, shooting, ready, celebrating, screening } = await import('../game/skater.js');
 
 const allFinite = (o) => Object.values(o).every((v) => (typeof v === 'number' ? Number.isFinite(v) : Array.isArray(v) ? v.every(Number.isFinite) : v && typeof v === 'object' ? allFinite(v) : true));
 
@@ -44,11 +44,16 @@ test('hockey stop leans away from travel with staggered hard edges and settles s
   }
 });
 
-test('slap shot, ready and celebration poses remain finite and smooth', () => {
+test('slap shot, ready, screening and celebration poses remain finite and smooth', () => {
   for (let t = 0; t <= 1.4; t += 0.02) {
     assert.ok(allFinite(shooting(t)));
     assert.ok(allFinite(ready(t, 0.2, 0.6)));
+    assert.ok(allFinite(screening(t, 0.15, 0)));
+    assert.ok(allFinite(screening(t, 0.15, 0.8)));
     assert.ok(allFinite(celebrating('scorer', t)));
     assert.ok(allFinite(celebrating('teammate', t)));
   }
+  const idle = screening(0.5, 0, 0), tipping = screening(0.5, 0, 1);
+  assert.ok(tipping.stick[3] > idle.stick[3] + 0.3, 'tip reach sweeps stick blade across');
+  assert.ok(tipping.hip[1] < idle.hip[1], 'ducks slightly during tip');
 });

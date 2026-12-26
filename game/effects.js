@@ -26,6 +26,19 @@ export class Effects {
       vertexShader: 'attribute vec2 look; uniform float tall; varying float a; void main() { a = look.y; vec4 p = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * p; gl_PointSize = a > 0.0 ? max(1.5, look.x * tall * projectionMatrix[1][1] / -p.z) : 0.0; }',
       fragmentShader: 'varying float a; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(0.82, 0.90, 0.97, a * smoothstep(1.0, 0.25, d)); }' }));
     this.points.frustumCulled = false; scene.add(this.points);
+    this.arcPos = new Float32Array(64 * 3);
+    const ag = this.arcGeo = new THREE.BufferGeometry(); ag.setAttribute('position', new THREE.BufferAttribute(this.arcPos, 3)); ag.setDrawRange(0, 0);
+    this.arc = new THREE.Line(ag, new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.78 }));
+    this.arc.visible = false; this.arc.frustumCulled = false; scene.add(this.arc);
+  }
+
+  /** Shows or hides a slow-motion puck flight arc. points: array of { x, y, z } in room coordinates. */
+  setArc(points, color = 0xf59e0b) {
+    if (!points || points.length < 2) { this.arc.visible = false; return; }
+    const n = Math.min(points.length, 64);
+    for (let i = 0; i < n; i++) this.arcPos.set([points[i].x, points[i].y, points[i].z], i * 3);
+    this.arcGeo.attributes.position.needsUpdate = true; this.arcGeo.setDrawRange(0, n);
+    this.arc.material.color.setHex(color); this.arc.visible = true;
   }
 
   /** Throws up n bits of ice from (x, y, z), mostly along (vx, vy, vz), in room coordinates. mist: how much of it is fine snow. */

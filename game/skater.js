@@ -175,6 +175,30 @@ export function ready(t, look = 0, low = 0) {
     stick: [0.25 + w * 1.1, 0.96 - 0.14 * low + b, 0.37, -0.33 + tap, 0.055, 0.81 + 0.1 * low], toe: [-1, 0, 0.35 + tap * 1.5], hold: 1, free: [-0.3, 0.95, 0.3] };
 }
 
+/** Net-front screening & tip-ready battle stance: wide base, shifting weight, blade poised to tip point shots. tip: 0..1 quick deflection sweep. */
+export function screening(t, look = 0, tip = 0) {
+  const w = Math.sin(t * 1.15) * 0.032 + Math.sin(t * 2.3 + 0.7) * 0.008;
+  const b = Math.sin(t * 2.4) * 0.009, flex = Math.sin(t * 1.9 + 0.4) * 0.012;
+  const reach = clamp(tip), readyTap = Math.sin(t * 3.2) * 0.02;
+  return {
+    hip: [w, 0.79 + b + flex - 0.05 * reach, -0.10 - 0.04 * reach],
+    pelvis: [w * 0.55 + 0.12 * reach, 0.26 + 0.08 * reach, -w * 1.2],
+    chest: [0.08 + w * 1.1 + 0.22 * reach, 0.42 + 0.14 * reach + b * 2, w * 0.8 - 0.06 * reach],
+    head: [look - 0.10 * reach, 0.05 + 0.08 * reach, -w * 0.5],
+    feet: {
+      1: [0.26, 0, 0.045, 0.26, 0, 0.10 + w * 1.1],
+      '-1': [-0.26, 0, -0.045, -0.26, 0, -0.10 + w * 1.1],
+    },
+    stick: [
+      0.24 + w * 1.1 + 0.10 * reach, 0.90 + b - 0.06 * reach, 0.40 + 0.06 * reach,
+      -0.36 + readyTap + 0.46 * reach, 0.075 + 0.18 * reach, 0.86 + 0.10 * reach,
+    ],
+    toe: [-1 + 0.45 * reach, 0.15 * reach, 0.42 + readyTap * 1.4],
+    hold: 1,
+    free: [-0.30, 0.92, 0.32],
+  };
+}
+
 // One leg through a power-skating stride: [time, out to the side, blade height, forward, toe out, ankle pitch (toe down), inside-edge lean].
 // Lands under the hip on a soft glide edge, carves out and back at ~45 deg on a strong inside edge, snaps the toe off the ice, then sweeps low back under the hip.
 const LEG = [
