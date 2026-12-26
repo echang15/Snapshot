@@ -10,8 +10,8 @@
   "display_lag_ms": 60,
   "side_camera_ft": { "from_tarp": 7.5, "height": 3.0, "right_of_shooting_line": 11.0 },
   "cameras": {
-    "tarp": { "enabled": true, "index": 0, "width": 1280, "height": 720, "fps": 120, "exposure": -10 },
-    "side": { "enabled": false, "index": 1, "width": 1280, "height": 720, "fps": 120, "exposure": -10 },
+    "tarp": { "enabled": true, "index": 0, "width": 1280, "height": 720, "fps": 100, "exposure": -10 },
+    "side": { "enabled": true, "index": 1, "width": 1280, "height": 720, "fps": 100, "exposure": -10 },
     "stick": { "enabled": false, "index": 2, "width": 1280, "height": 720, "fps": 120, "exposure": -10 }
   },
   "pad_ft": { "far": 13.0, "near": 17.0, "width": 8.0, "centre": 0.0 },
