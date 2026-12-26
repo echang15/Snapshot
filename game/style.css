@@ -42,7 +42,7 @@ dl > * { padding: .12em 0; border-bottom: 1px solid rgb(255 255 255 / .09); } dt
 h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: uppercase; letter-spacing: .03em; margin: .5em 0 .3em; padding-top: .5em; border-top: 1px solid rgb(255 255 255 / .2); }
 #notice { position: absolute; left: 50%; top: 12%; transform: translateX(-50%); padding: .3em .8em; border-radius: .2em; background: #5fe08a; color: #08210f; font-size: calc(2.8 * var(--u)); font-weight: 700; white-space: nowrap; }
 #notice.bad { background: #b3261e; color: #fff; font-size: calc(1.8 * var(--u)); }
-#players { position: absolute; inset: 5% 7%; z-index: 2; padding: 2%; overflow: auto; background: rgb(3 24 14); border-radius: calc(.4 * var(--u)); font-size: calc(1.7 * var(--u)); }
+#players { position: absolute; inset: 5% 2.5%; z-index: 2; padding: 2%; overflow: auto; background: rgb(3 24 14); border-radius: calc(.4 * var(--u)); font-size: calc(1.7 * var(--u)); }
 #notice[hidden], #players[hidden], #difficulty[hidden], #empty[hidden], #table[hidden] { display: none; }
 :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8em; }
 :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) h1 { font-size: 1.9em; }
@@ -80,7 +80,8 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 @keyframes sweep { 0% { clip-path: inset(0 100% 0 0); } 14%, 84% { clip-path: inset(0); } 100% { clip-path: inset(0 0 0 100%); } }
 /* The team logo beside the player's name. */
 #left::before { content: ""; position: absolute; right: calc(.7 * var(--u)); top: calc(.8 * var(--u)); width: calc(3 * var(--u)); height: calc(3.5 * var(--u)); background: url(assets/knights.png) center / contain no-repeat; }
-#player { padding-right: calc(2.6 * var(--u)); }
+/* Clear of the picture (3.6 wide, plus its ring), and small enough that the longest word (--long letters) fits beside it. */
+#player { padding-right: calc(3.9 * var(--u)); min-height: calc(3.7 * var(--u)); font-size: clamp(calc(.9 * var(--u)), calc(8.3 * var(--u) / (var(--long, 5) * .53)), calc(2.64 * var(--u))); }
 
 /* Target practice: the name of the corner to hit. */
 #aim { position: absolute; left: 50%; bottom: 3%; transform: translateX(-50%) skewX(-12deg); padding: .1em .7em; background: linear-gradient(180deg, #ffc83c, #e59f05); color: #06331d; font-size: calc(3.4 * var(--u)); font-weight: 900; font-style: italic; text-transform: uppercase; white-space: nowrap; pointer-events: none; }
@@ -163,7 +164,7 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 /* Who's shooting. */
 #session { position: absolute; inset: 2.5% 4%; z-index: 2; padding: 1.4% 1.8%; overflow: auto; background: rgb(3 24 14 / .97); border-radius: calc(.4 * var(--u)); font-size: calc(1.55 * var(--u)); } #session header { margin-bottom: .5em; }
 #cards { display: grid; grid-template-columns: repeat(8, 1fr); gap: calc(.8 * var(--u)); } #cards button { padding: 0; overflow: hidden; display: flex; flex-direction: column; text-align: left; line-height: 1.1; } #cards :is(img, i) { width: 100%; aspect-ratio: 1; object-fit: cover; display: grid; place-items: center; }
-#cards i { font-size: calc(5 * var(--u)); font-weight: 900; color: #feb81c; background: linear-gradient(160deg, #0a8a4b, #04331d); } #cards span { padding: .35em .45em; font-size: .92em; font-weight: 600; } #cards b { color: #feb81c; margin-right: .35em; } #cards [aria-current] { box-shadow: 0 0 0 calc(.3 * var(--u)) #feb81c; } #cards button:focus-visible { outline: calc(.4 * var(--u)) solid #fff; }
+#cards i { font-size: calc(5 * var(--u)); font-weight: 900; color: #feb81c; background: linear-gradient(160deg, #0a8a4b, #04331d); } #cards span { overflow-wrap: anywhere; padding: .35em .45em; font-size: .92em; font-weight: 600; } #cards b { color: #feb81c; margin-right: .35em; } #cards [aria-current] { box-shadow: 0 0 0 calc(.3 * var(--u)) #feb81c; } #cards button:focus-visible { outline: calc(.4 * var(--u)) solid #fff; }
 #newlocal { margin-top: .9em; } #newlocal input { font: inherit; color: inherit; background: #0c5230; border: 0; border-radius: .25em; padding: .3em .7em; } #localerror { color: #ff9c94; }
 #question { position: absolute; left: 24%; right: 24%; top: 32%; z-index: 5; padding: 2.2%; background: #04331d; border: calc(.3 * var(--u)) solid #feb81c; font-size: calc(2 * var(--u)); } #question p { font-weight: 700; line-height: 1.25; margin-bottom: .8em; } #question .row { flex-wrap: wrap; } #question .gold { background: #feb81c; color: #1c1206; font-weight: 700; } #question button:focus-visible { outline: calc(.35 * var(--u)) solid #fff; }
 #lineup .waiting { background: none; box-shadow: inset 0 0 0 1px #2f8a5b; }

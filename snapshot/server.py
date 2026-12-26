@@ -439,6 +439,11 @@ def make_app(cfg, hub, tracking, store, voice=None):
     async def index(_):
         return web.FileResponse(ROOT / "game" / "index.html")
 
+    async def fresh(_, response):
+        # The browser asks before using its copy of a file. Otherwise, after an update, it can mix old and new scripts.
+        response.headers.setdefault("Cache-Control", "no-cache")
+
+    app.on_response_prepare.append(fresh)
     app.on_startup.append(start)
     app.on_shutdown.append(stop)
     routes, let_go = setup_routes(cfg, hub, tracking)

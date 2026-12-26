@@ -59,7 +59,7 @@ export class Players {
     const changed = player?.id !== this.current?.id;
     this.current = player;
     localStorage.setItem('snapshot.player', player?.id ?? '');
-    $('player').textContent = player ? player.name : 'Guest'; $('left').classList.add('pictured'); $('left').style.setProperty('--who', `url(${player?.picture || PHOTO})`);
+    $('player').textContent = player ? player.name : 'Guest'; $('player').style.setProperty('--long', Math.max(...$('player').textContent.split(/[\s-]+/).map((w) => w.length))); $('left').classList.add('pictured'); $('left').style.setProperty('--who', `url(${player?.picture || PHOTO})`);
     this.showBests();
     if (changed) this.onChange(player);
   }

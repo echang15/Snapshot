@@ -52,8 +52,8 @@ h3 small { font-size: 20px; font-style: normal; font-weight: 500; letter-spacing
 #bignumber { margin-top: -10px; font-size: 360px; font-weight: 900; font-style: italic; line-height: 1; color: transparent; -webkit-text-stroke: 4px rgb(254 184 28 / .75); letter-spacing: -.04em; text-shadow: 0 0 60px rgb(254 184 28 / .2); }
 #nameplate { position: relative; margin-top: -120px; z-index: 1; display: grid; grid-template-columns: 1fr auto; align-items: end; column-gap: 16px; }
 #firstname { grid-column: 1; font-size: 44px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--soft); line-height: 1; }
-#lastname { grid-column: 1; font-size: 96px; font-weight: 900; font-style: italic; text-transform: uppercase; line-height: .95; letter-spacing: -.01em; overflow-wrap: anywhere; text-shadow: 0 4px 18px rgb(0 0 0 / .6); }
-#lastname.long { font-size: 72px; }
+/* Small enough that its longest part (--long letters) fits beside the number. */
+#lastname { grid-column: 1; font-size: clamp(24px, calc(265px / (var(--long, 4) * .53)), 96px); font-weight: 900; font-style: italic; text-transform: uppercase; line-height: .95; letter-spacing: -.01em; overflow-wrap: anywhere; text-shadow: 0 4px 18px rgb(0 0 0 / .6); }
 #number { grid-column: 2; grid-row: 1 / 3; font-size: 90px; font-weight: 900; font-style: italic; color: var(--gold); line-height: .95; }
 .facts { margin-top: auto; display: grid; grid-template-columns: auto 1fr; border-top: 2px solid rgb(255 255 255 / .14); }
 .facts dt, .facts dd { padding: 10px 0; border-bottom: 1px solid rgb(255 255 255 / .09); }

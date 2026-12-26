@@ -228,6 +228,19 @@ def test_the_stick_camera_from_setup_to_play(rig):
     drive(cfg, steps)
 
 
+def test_the_browser_checks_for_new_files(rig):
+    cfg, _ = rig
+
+    async def main():
+        hub = Hub("mouse")
+        async with TestClient(TestServer(make_app(cfg, hub, Tracking(cfg, hub), Store(":memory:")))) as c:
+            for path in ("/", "/skater.js", "/assets/motion.json"):
+                r = await c.get(path)
+                assert r.headers["Cache-Control"] == "no-cache"
+                assert (await c.get(path, headers={"If-None-Match": r.headers["ETag"]})).status == 304  # unchanged: not sent again
+    asyncio.run(main())
+
+
 def test_the_monitor_sees_what_the_game_shows(rig):
     cfg, _ = rig
 

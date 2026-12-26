@@ -27,7 +27,7 @@ function replay(e, cls) { e.classList.remove(cls); void e.offsetWidth; e.classLi
 
 function drawShooter(p) {
   const words = p.name.trim().split(/\s+/), last = words.length > 1 ? words.pop() : words[0], first = words.length && last !== words[0] ? words.join(' ') : '';
-  $('firstname').textContent = first; $('lastname').textContent = last; $('lastname').classList.toggle('long', last.length > 9);
+  $('firstname').textContent = first; $('lastname').textContent = last; $('lastname').style.setProperty('--long', Math.max(...last.split('-').map((w) => w.length)));
   $('number').textContent = p.number === null ? '' : `#${p.number}`; $('bignumber').textContent = p.number ?? '';
   $('face').hidden = !p.picture; if (p.picture && !$('face').src.endsWith(p.picture)) $('face').src = p.picture;
   $('bignumber').hidden = !!p.picture; $('level').textContent = p.level; $('where').textContent = p.where || '--';
