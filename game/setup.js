@@ -13,9 +13,9 @@ async function api(method, path = '', body) {
   return data;
 }
 
-let state = await api('GET'), step = null, clean = [], shots = [], onShot = null; // clean: what to undo when leaving a step
-const inUse = () => ['tarp', 'side'].filter((c) => state.cameras[c].enabled);
-const label = (c) => (c === 'tarp' ? 'Tarp camera' : 'Side camera');
+let state = await api('GET'), step = null, clean = [], shots = [], onShot = null, onPuck = null; // clean: what to undo when leaving a step
+const inUse = () => ['tarp', 'side', 'stick'].filter((c) => state.cameras[c].enabled);
+const label = (c) => ({ tarp: 'Tarp camera', side: 'Side camera', stick: 'Stick camera' })[c];
 
 // ---- A camera picture that keeps itself up to date.
 function liveView(onStatus) {
@@ -61,11 +61,15 @@ const SIDE = [['The side camera', [
   ['side_camera_ft.from_tarp', 'Distance from the tarp', 'ft', ''], ['side_camera_ft.height', 'Height', 'ft', ''],
   ['side_camera_ft.right_of_shooting_line', 'Right of the shooting line', 'ft', 'Negative if it is on the left. Measure to within a few inches.'],
 ]], ['Its four marks, straight above the shooting line', [['mark0', 'Near mark from the tarp', 'ft', ''], ['mark1', 'Far mark from the tarp', 'ft', ''], ['mark2', 'Height of the upper marks', 'ft', 'Two upright sticks work.']]]];
+const PAD = [['The shooting pad, for the stick camera', [
+  ['pad_ft.far', 'Far edge from the tarp', 'ft', 'The edge nearest the tarp.'], ['pad_ft.near', 'Near edge from the tarp', 'ft', ''], ['pad_ft.width', 'Width', 'ft', 'Across, as you face the tarp.'],
+  ['pad_ft.centre', 'Pad\'s middle off centre', 'ft', 'How far right of the picture\'s middle. Negative if it is to the left.'],
+]]];
 
 function room(page) {
   const note = noteLine(), inputs = new Map();
   const get = (path) => (path.startsWith('mark') ? state.marks[+path[4]] : path.split('.').reduce((o, k) => o[k], state));
-  for (const [title, fields] of state.cameras.side.enabled ? [...ROOM, ...SIDE] : ROOM) {
+  for (const [title, fields] of [...ROOM, ...(state.cameras.side.enabled ? SIDE : []), ...(state.cameras.stick.enabled ? PAD : [])]) {
     page.append(el('h3', { textContent: title }), el('div', { className: 'fields' }, ...fields.map(([path, name, unit, hint]) => {
       const i = el('input', { type: 'number', step: 'any', value: get(path) }); inputs.set(path, i); return el('label', {}, name, i, unit, hint ? el('small', { textContent: hint }) : null);
     })));
@@ -81,16 +85,16 @@ function room(page) {
 
 function cameras(page) {
   const note = noteLine(), list = el('div', { className: 'cams' }); let found = null;
-  const choose = async (c, index) => { state = await api('PATCH', '', { [`cameras.${c}.index`]: index, ...(c === 'side' && { 'cameras.side.enabled': true }) }); drawSteps(); show(); };
+  const choose = async (c, index) => { state = await api('PATCH', '', { [`cameras.${c}.index`]: index, ...(c !== 'tarp' && { [`cameras.${c}.enabled`]: true }) }); drawSteps(); show(); };
   const show = () => {
     list.replaceChildren(...found.map((f) => el('figure', {}, el('img', { src: f.picture, alt: `Picture from camera ${f.index}` }), el('figcaption', {}, `Camera ${f.index}, ${f.size.join(' x ')}`,
-      el('div', { className: 'row' }, ...['tarp', 'side'].map((c) => { const on = state.cameras[c].enabled && state.cameras[c].index === f.index; return act(on ? `${label(c)} ✓` : `Use as ${label(c).toLowerCase()}`, () => choose(c, f.index), note, on ? 'main' : ''); }))))));
-    off.hidden = !state.cameras.side.enabled;
+      el('div', { className: 'row' }, ...['tarp', 'side', 'stick'].map((c) => { const on = state.cameras[c].enabled && state.cameras[c].index === f.index; return act(on ? `${label(c)} ✓` : `Use as ${label(c).toLowerCase()}`, () => choose(c, f.index), note, on ? 'main' : ''); }))))));
+    hide();
   };
-  const off = act('Play without a side camera', async () => { state = await api('PATCH', '', { 'cameras.side.enabled': false }); drawSteps(); if (found) show(); else off.hidden = true; }, note);
-  off.hidden = !state.cameras.side.enabled;
-  page.append(el('p', { textContent: 'This turns on every camera for a moment, including a built-in webcam, and shows what each one sees. Choose the one that will watch the tarp. A side camera is optional.' }),
-    el('div', { className: 'row' }, act('Find cameras', async () => { note.textContent = 'Looking. This takes a few seconds...'; found = await api('POST', '/find', {}); note.textContent = found.length ? '' : 'No cameras found. Check the USB cable, and close other programs that use the camera.'; show(); }, note, 'main'), off), note, list);
+  const offs = ['side', 'stick'].map((c) => [c, act(`Play without a ${c} camera`, async () => { state = await api('PATCH', '', { [`cameras.${c}.enabled`]: false }); drawSteps(); if (found) show(); else hide(); }, note)]);
+  const hide = () => { for (const [c, b] of offs) b.hidden = !state.cameras[c].enabled; }; hide();
+  page.append(el('p', { textContent: 'This turns on every camera for a moment, including a built-in webcam, and shows what each one sees. Choose the one that will watch the tarp. The other two are optional: a side camera measures speed better, and a stick camera, looking down at your shooting pad, lets the goalie react to your stickhandling. After adding one, go back to Room for its measurements.' }),
+    el('div', { className: 'row' }, act('Find cameras', async () => { note.textContent = 'Looking. This takes a few seconds...'; found = await api('POST', '/find', {}); note.textContent = found.length ? '' : 'No cameras found. Check the USB cable, and close other programs that use the camera.'; show(); }, note, 'main'), ...offs.map(([, b]) => b)), note, list);
 }
 
 function lens(page) {
@@ -123,7 +127,7 @@ function calibrate(page) {
       act('Show the pattern on the game screen', async () => { if (!state.games) throw new Error('The game isn\'t open. Open it on the projector, full screen, then try again.'); await auto(true); }, note, 'main'),
       act('Show it on this screen', async () => { openFull(); try { await auto(false); } catch (e) { closeFull(); throw e; } }, note)),
     el('p', { textContent: 'Can\'t take the filter off? Tape the four corners of the picture so the camera can see them, and mark them by hand.' }),
-    el('div', { className: 'row' }, ...inUse().map((c) => act(c === 'tarp' ? 'Mark the corners by hand' : 'Mark the side camera\'s four points', () => byHand(c), note))),
+    el('div', { className: 'row' }, ...inUse().map((c) => act(c === 'tarp' ? 'Mark the corners by hand' : c === 'side' ? 'Mark the side camera\'s four points' : 'Mark the shooting pad\'s corners', () => byHand(c), note))),
     el('p', { textContent: 'When this is done, put tape on the tarp at the picture\'s four corners and leave it there. If only the projector moves, you don\'t need this page: press L in the game and put the picture back on the tape.' }), text, hand, view, note);
   if (state.cameras.tarp.calibrated === 'stale') { note.className = 'note bad'; note.textContent = 'The picture size or lens has changed since the last calibration. Calibrate again.'; }
 }
@@ -176,7 +180,12 @@ function test(page) {
   const on = act('', async () => { state = await api('POST', '/source', { source: state.source === 'cameras' ? 'mouse' : 'cameras' }); shots = []; draw(); drawSteps(); }, note, 'main');
   page.append(el('p', { textContent: 'Turn the cameras on and take a few shots at known spots, such as each corner and the middle. The marks should land where the puck did, with speeds that make sense.' }), el('div', { className: 'row' }, on, el('a', { href: '/', textContent: 'Go to the game' })), note, last, net,
     el('p', { textContent: 'Next time, start with "python -m snapshot play" to have the cameras on from the beginning.' }));
-  onShot = draw; clean.push(() => { onShot = null; }); draw();
+  if (state.cameras.stick.enabled) { // the pad from above, with the puck on it
+    const q = state.pad_ft, s = 400 / q.width, pad = svg('svg', { viewBox: `0 0 400 ${(q.near - q.far) * s}`, class: 'net' }), dot = svg('circle', { r: 0.125 * s, fill: '#111', visibility: 'hidden' }), say = noteLine(); say.textContent = 'The stick camera: move a puck on the pad and the dot should follow it. The tarp is at the top.';
+    pad.append(svg('rect', { width: 400, height: (q.near - q.far) * s, fill: '#dfe9e4' }), dot); page.append(say, pad);
+    onPuck = (m) => { dot.setAttribute('visibility', m.x === null ? 'hidden' : 'visible'); if (m.x !== null) { dot.setAttribute('cx', (m.x / 0.3048 - q.centre + q.width / 2) * s); dot.setAttribute('cy', (m.z / 0.3048 - q.far) * s); } };
+  }
+  onShot = draw; clean.push(() => { onShot = onPuck = null; }); draw();
 }
 
 const every = (f) => inUse().every(f);
@@ -200,7 +209,7 @@ STEPS.forEach(([name], i) => $('steps').append(el('button', { on: { click: () =>
 
 (function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws?page=setup`);
-  ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.type === 'hello') { state.source = m.source; drawSteps(); onShot?.(); } else if (['shot', 'unseen'].includes(m.type)) { shots.push(m); onShot?.(); drawSteps(); } };
+  ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.type === 'hello') { state.source = m.source; drawSteps(); onShot?.(); } else if (['shot', 'unseen'].includes(m.type)) { shots.push(m); onShot?.(); drawSteps(); } else if (m.type === 'puck') onPuck?.(m); };
   ws.onclose = () => { $('status').textContent = 'Snapshot stopped'; setTimeout(connect, 1500); };
 })();
 open(Math.min(STEPS.length, Math.max(1, +location.hash.slice(1) || 1)) - 1);

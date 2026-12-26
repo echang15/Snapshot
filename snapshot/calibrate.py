@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 
 from .capture import open_camera, to_gray
-from .config import FT, image_corners_m, load_calibration, save_calibration
+from .config import FT, image_corners_m, load_calibration, pad_corners, save_calibration
 from .geometry import PlaneMap, fit_plane
 
 DICT = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
@@ -111,6 +111,8 @@ def new_view(found, views):
 
 # ---- Saved planes. Each remembers the measurements it was made with, to notice when they change.
 def _basis(cfg, name):
+    if name == "stick":
+        return pad_corners(cfg["pad_ft"])
     return cfg["side_marks_ft"] if name == "side" else [cfg["venue"][k] for k in ("image_width_ft", "image_height_ft", "image_bottom_ft")]
 
 
@@ -128,6 +130,8 @@ def click_targets(cfg, name):
     """What to mark by hand, in order: positions in metres, and labels."""
     if name == "tarp":
         return image_corners_m(cfg), [f"{c} corner of the picture" for c in CORNERS]
+    if name == "stick":
+        return [[x * FT, d * FT] for x, d in pad_corners(cfg["pad_ft"])], [f"{c} corner of the shooting pad, as you face the tarp" for c in ("far left", "far right", "near right", "near left")]
     marks = cfg["side_marks_ft"]
     return [[d * FT, h * FT] for d, h in marks], [f"{d:g} ft from the tarp, {h:g} ft up" if h else f"{d:g} ft from the tarp, on the floor" for d, h in marks]
 

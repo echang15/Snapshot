@@ -137,7 +137,7 @@ def test_play_resumes_when_the_setup_page_goes_away(rig, monkeypatch):
 
 
 @pytest.mark.parametrize("change", [{"venue.puck_to_tarp_ft": 0}, {"venue.puck_to_tarp_ft": True}, {"port": 1}, {"cameras.side.enabled": 1},
-                                    {"side_marks_ft": [5, 6, 4]}, {"side_camera_ft.right_of_shooting_line": 0.5}, {"venue.puck_x_ft": float("nan")}])
+                                    {"side_marks_ft": [5, 6, 4]}, {"pad_ft.near": 12}, {"cameras.stick.enabled": "yes"}, {"side_camera_ft.right_of_shooting_line": 0.5}, {"venue.puck_x_ft": float("nan")}])
 def test_bad_settings_change_nothing(rig, change):
     cfg, _ = rig
     before = copy.deepcopy(cfg)
@@ -198,4 +198,31 @@ def test_lining_up_by_hand(rig):
         await call("POST", "/screen", {**good, "size": [0, 5]}, 400)
         assert (await call("GET", ""))["screen"] == good
         assert (await call("POST", "/screen", {"quad": None}))["screen"] is None
+    drive(cfg, steps)
+
+
+def test_the_stick_camera_from_setup_to_play(rig):
+    cfg, cams = rig
+    calibrate.save_plane(cfg, "tarp", cams.world.calibration(("tarp",))["tarp"])
+
+    async def steps(call, ws, tracking):
+        s = await call("PATCH", "", {"cameras.stick.enabled": True, "pad_ft.width": 7})
+        assert s["cameras"]["stick"]["enabled"] and "far left" in s["cameras"]["stick"]["clicks"][0]
+        assert "stick" in (await call("POST", "/source", {"source": "cameras"}, 400))["error"]
+        await call("POST", "/camera", {"camera": "stick", "task": "view"})
+        await until(call, lambda s: s["bench"]["size"])
+        cams.world = type(cams.world)(config.venue_m(cfg))
+        cams.world.cams["stick"].k1 = 0.0  # its lens isn't measured here
+        corners = cams.world.cams["stick"].project([(x, 0, z) for x, z in config.pad_corners(config.venue_m(cfg)["pad"])])[0]
+        if (corners < 0).any() or (corners > [1280, 720]).any():
+            corners = corners.clip(0, [1280, 720])
+        s = await call("POST", "/points", {"camera": "stick", "points": (corners / [1280, 720]).tolist()})
+        assert s["cameras"]["stick"]["calibrated"] == "yes"
+        cams.shot = cams.world.shot(0, 0.5, 50, 1e12, lambda t: (0.3, 4.5))
+        await call("POST", "/source", {"source": "cameras"})
+        m = await heard(ws, "puck")
+        assert abs(m["x"] - 0.3) < 0.05 and abs(m["z"] - 4.5) < 0.05, m
+        await call("POST", "/source", {"source": "mouse"})
+        s = await call("PATCH", "", {"pad_ft.width": 8})
+        assert s["cameras"]["stick"]["calibrated"] == "stale"
     drive(cfg, steps)

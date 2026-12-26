@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { poseAt } from './sim.js';
-import { skeleton } from './rig.js';
+import { skeleton, gloveOut } from './rig.js';
 
 const FILES = ['padLeft', 'padRight', 'skateLeft', 'skateRight', 'glove', 'blocker', 'stick', 'blade', 'mask', 'pants', 'collar', 'jersey'];
 const UP = new THREE.Vector3(0, 1, 0), vec = (a) => new THREE.Vector3(...a);
@@ -98,7 +98,7 @@ export class Goalie {
     this.yaw = THREE.MathUtils.lerp(this.yaw ?? yaw, yaw, 0.25); this.pitch = THREE.MathUtils.lerp(this.pitch ?? pitch, pitch, 0.25);
     P.mask.rotation.set(this.pitch + (pose.nod || 0), THREE.MathUtils.clamp(this.yaw + (pose.yaw || 0), -0.72, 0.72), (pose.roll || 0) - k.head[0] * 1.6, 'YXZ');
 
-    P.glove.position.set(pose.glove[0], pose.glove[1], 0.085);
+    P.glove.position.set(pose.glove[0], pose.glove[1], gloveOut(pose));
     const g = k.glove, fore = Math.atan2(g.wrist[1] - g.elbow[1], g.wrist[0] - g.elbow[0]);
     P.glove.rotation.set(-0.10, -0.12, THREE.MathUtils.clamp((fore + 0.9) * 0.35, -0.3, 0.75));
     P.blocker.position.set(pose.blocker[0], pose.blocker[1], 0.085);

@@ -1,11 +1,12 @@
-"""Finds the puck in camera frames and turns two camera views into a shot.
+"""Finds the puck in camera frames and turns the camera views into a shot.
 
 Tarp camera: views the tarp -> where and when the puck hit it, and a speed estimate.
 Side camera: views the flight path from the side -> release time, speed, launch angle. Optional;
              it sees much more of the flight, so its speed is used when there is one.
+Stick camera: looks down at the shooting pad -> where the puck is while you handle it, and where it left from. Optional.
 
 All positions are metres. Tarp plane: (x right of centre, y above floor).
-Side plane: (d distance from the tarp, h above floor).
+Side plane: (d distance from the tarp, h above floor). Floor: (x right of centre, z distance from the tarp).
 """
 from collections import deque
 from dataclasses import dataclass, field
@@ -81,20 +82,22 @@ class Release:
     track: "Track" = None
 
 
-def fit_release(track, venue, impact_x=None):
+def fit_release(track, venue, impact_x=None, start=None):
     """Speed and release time from a side-camera track.
 
     The side camera is calibrated for the straight-ahead shooting line. A shot to a
     corner drifts toward or away from the camera, which makes it look faster or slower.
     Once the impact point is known, that drift is known too and is removed here.
+    start: where the puck left from, (x, distance from the tarp), if the stick camera saw it.
     """
-    start, cam, x0 = venue["puck_to_tarp"], venue["side_camera"], venue["puck_x"]
-    lateral = 0.0 if impact_x is None else impact_x - x0
+    cam, x0 = venue["side_camera"], venue["puck_x"]
+    from_x, start = start or (x0, venue["puck_to_tarp"])
+    lateral = 0.0 if impact_x is None else impact_x - from_x
     seen = np.array(track.p)
     p = seen.copy()
     eye = np.array([cam["from_tarp"], cam["height"]])
     for _ in range(4):
-        drift = lateral * (1 - p[:, 0] / start)
+        drift = from_x - x0 + lateral * (1 - p[:, 0] / start)
         p = eye + (seen - eye) * (1 - drift / cam["right_of_shooting_line"])[:, None]
     t = np.array(track.t) - track.t[0]
     p[:, 1] += 4.905 * t ** 2  # take gravity out so the path is a straight line
@@ -112,6 +115,15 @@ class Impact:
     y: float
     speed: float = None         # launch speed estimated by the tarp camera, m/s
     flight_speed: float = None  # average speed over the flight, m/s
+    start: tuple = None         # where the puck left from, if the stick camera saw it: (x, distance from the tarp)
+
+
+@dataclass
+class Handled:
+    """Where the puck is on the pad. x is None when it has just gone."""
+    t: float
+    x: float = None
+    z: float = None
 
 
 def speed_from_tarp_camera(t, seen, eye, impact, venue):
@@ -167,7 +179,7 @@ def _fit_path(t, seen, eye, impact, venue, g):
     return miss, launch, float(np.linalg.norm(path)) / T
 
 
-@dataclass
+@dataclass(eq=False)
 class Track:
     t: list = field(default_factory=list)
     p: list = field(default_factory=list)
@@ -242,6 +254,7 @@ class TarpTracker:
         self.vmin, self.vmax = cfg["min_speed_mph"] * MPH, cfg["max_speed_mph"] * MPH
         w = venue["image_width"] / 2 + 0.6
         self.box = -w, w, venue["image_bottom"] - 0.3, venue["image_bottom"] + venue["image_height"] + 0.6
+        self.start_of = lambda t: None  # where the shot that landed at time t left from
         self.tracks = []
         self.quiet_until = -1e9
 
@@ -280,8 +293,10 @@ class TarpTracker:
 
     def _emit(self, hit, t, track):
         flying = [i for i, seen in enumerate(track.t) if seen <= hit.t]
+        hit.start = self.start_of(hit.t)
+        venue = {**self.venue, "puck_x": hit.start[0], "puck_to_tarp": hit.start[1]} if hit.start else self.venue
         found = speed_from_tarp_camera([track.t[i] for i in flying], np.array([track.p[i] for i in flying]).reshape(-1, 2),
-                                       self.eye, hit, self.venue)
+                                       self.eye, hit, venue)
         if found and self.vmin <= found[1] <= self.vmax:
             hit.speed, hit.flight_speed = found
         self.tracks = []
@@ -327,6 +342,104 @@ class TarpTracker:
         return Impact(track.t[-1], *track.p[-1])
 
 
+class StickTracker:
+    """Follows the puck on the shooting pad, seen from above. The pad is redrawn as a flat map, and the puck is the dark
+    disc of the right size with light around it. That rules out the blade and shaft (too thin) and skates or shoes (too big).
+    Several pucks may lie on the pad. The one in play stays in play until it is gone, or lies still while another moves."""
+
+    CELL = 0.005  # m per pixel of the map
+    REPORT = 1 / 70  # s between reports, at least
+    LOST = 0.12  # s without a sighting before the puck counts as gone
+
+    def __init__(self, calibration, venue, cfg):
+        pad, c = venue["pad"], self.CELL
+        self.x0, self.z0 = pad["centre"] - pad["width"] / 2, pad["far"]
+        w, h = round(pad["width"] / c), round((pad["near"] - pad["far"]) / c)
+        xs, zs = np.meshgrid(self.x0 + (np.arange(w) + 0.5) * c, self.z0 + (np.arange(h) + 0.5) * c)
+        uv = PlaneMap(calibration).pixels(np.stack([xs, zs], -1)).reshape(h, w, 2).astype(np.float32)
+        self.map = cv2.convertMaps(uv[..., 0], uv[..., 1], cv2.CV_16SC2)
+        self.threshold, self.vmin = cfg["threshold"], cfg["min_speed_mph"] * MPH
+        r = np.hypot(*np.mgrid[-16:17, -16:17]) * c
+        disc, ring = r < 0.034, (r > 0.048) & (r < 0.072)
+        self.kernel = (disc / disc.sum() - ring / ring.sum()).astype(np.float32)
+        self.tracks, self.old, self.told, self.told_at = [], deque(maxlen=12), False, -1e9
+        self.active, self.path, self.spot = None, deque(maxlen=400), (venue["puck_x"], venue["puck_to_tarp"])
+
+    def pucks(self, gray):
+        flat = cv2.remap(gray, *self.map, cv2.INTER_LINEAR, borderValue=255)
+        dark = (flat < np.median(flat[::6, ::6]) - self.threshold).astype(np.float32)
+        score = cv2.filter2D(dark, -1, self.kernel, borderType=cv2.BORDER_REPLICATE)
+        score[:8] = score[-8:] = score[:, :8] = score[:, -8:] = 0  # something cut off by the pad's edge can look like a disc
+        count, _, stats, centers = cv2.connectedComponentsWithStats((score > 0.55).astype(np.uint8))
+        return [(self.x0 + (u + 0.5) * self.CELL, self.z0 + (v + 0.5) * self.CELL, float(score[y:y + h, x:x + w].max()))
+                for (u, v), (x, y, w, h, _) in zip(centers[1:13], stats[1:13])]
+
+    def process(self, gray, t):
+        found, tracks = self.pucks(gray), []
+        # The puck in play chooses first, so that a waiting puck it passes can't take its place.
+        for k in sorted(self.tracks, key=lambda k: (k is not self.active, -k.moved)):
+            dt = t - k.t[-1]
+            guess = np.add(k.p[-1], np.multiply(k.v, dt))
+            near = min(found, key=lambda p: hypot(p[0] - guess[0], p[1] - guess[1]), default=None)
+            if near and hypot(near[0] - guess[0], near[1] - guess[1]) < 0.06 + min(dt, 0.05) * 38:
+                found.remove(near)
+                *near, score = near
+                k.score += 0.1 * (score - k.score)
+                k.v = np.subtract(near, k.p[-1]) / dt
+                k.add(t, near)
+                if hypot(near[0] - k.anchor[0], near[1] - k.anchor[1]) > 0.03:
+                    k.anchor, k.moved = near, t
+            elif dt > self.LOST:
+                self.old.append(k)
+                continue
+            tracks.append(k)
+            del k.t[:-400], k.p[:-400]
+        for *p, score in found:
+            k = Track([t], [p])
+            k.score = score
+            k.anchor, k.moved, k.v = p, -1e9, (0.0, 0.0)
+            tracks.append(k)
+        self.tracks = tracks
+        if not tracks:
+            if not self.told:
+                return None
+            self.told = False
+            return Handled(t)
+        k = self.active
+        if k not in tracks or t - k.moved > 0.3:
+            k = self.active = max(tracks, key=lambda q: (t - q.moved < 0.3, q.score + 0.1 * (q is k), -hypot(q.p[-1][0] - self.spot[0], q.p[-1][1] - self.spot[1])))  # the heel of a stick scores lower than a puck
+        if len(k.t) < 4 or k.t[-1] != t:
+            return None
+        self.path.append((t, tuple(map(float, k.p[-1]))))
+        if t - self.told_at < self.REPORT:
+            return None
+        self.told, self.told_at = True, t
+        return Handled(t, *k.p[-1])
+
+    def start_of(self, hit):
+        """Where the shot that landed at time `hit` left the stick: where the puck in play was just before something took
+        off toward the tarp. In that instant the puck can jump past the heel of the stick and swap tracks with it, so the
+        take-off only gives the time."""
+        fastest, left = self.vmin, hit - 0.05
+        for k in [*self.old, *self.tracks]:
+            seen = [(t, p[1]) for t, p in zip(list(k.t), list(k.p)) if hit - 1.6 < t < hit - 0.02]
+            if len(seen) < 2:
+                continue
+            t, z = np.array(seen).T
+            v = -np.diff(z) / np.diff(t)
+            i = int(np.argmax(v))
+            if v[i] > fastest:
+                fastest = v[i]
+                while i and v[i - 1] > 0.45 * fastest:  # seen from above, a rising puck seems to speed up
+                    i -= 1
+                left = t[i]
+        path = [(t, p) for t, p in list(self.path) if hit - 1.6 < t <= left]
+        for (t0, a), (t1, b) in zip(path[-10:], path[-9:]):
+            if t1 > left - 0.07 and hypot(b[0] - a[0], b[1] - a[1]) > self.vmin * (t1 - t0):
+                return a  # the first sudden jump: the take-off, or the swap
+        return path[-1][1] if path else None
+
+
 class ShotFuser:
     """Pairs a release with an impact and produces the message the game receives."""
 
@@ -347,16 +460,18 @@ class ShotFuser:
     def poll(self, now):
         i = self.impact
         if i:
-            path = hypot(self.venue["puck_to_tarp"], i.x - self.venue["puck_x"], i.y)
+            x0, z0 = i.start or (self.venue["puck_x"], self.venue["puck_to_tarp"])
+            path = hypot(z0, i.x - x0, i.y)
+            start = {"from": [round(x0, 3), round(z0, 3)]} if i.start else {}
             match = [r for r in self.releases if 0.5 < (i.t - r.t) * r.speed / path < 2]
             if self.has_side and not match and now - i.t < self.WAIT:
                 return None
             self.impact = None
-            r = fit_release(match[-1].track, self.venue, i.x)[0] if match else None
+            r = fit_release(match[-1].track, self.venue, i.x, i.start)[0] if match else None
             self.releases.clear()
             if r:
-                return self._message("shot", x=i.x, y=i.y, speed=r.speed, flight_speed=path / (i.t - r.t), speed_from="side", age=now - i.t)
-            return self._message("shot", x=i.x, y=i.y, speed=i.speed, flight_speed=i.flight_speed, speed_from=i.speed and "tarp", age=now - i.t)
+                return self._message("shot", x=i.x, y=i.y, speed=r.speed, flight_speed=path / (i.t - r.t), speed_from="side", age=now - i.t, **start)
+            return self._message("shot", x=i.x, y=i.y, speed=i.speed, flight_speed=i.flight_speed, speed_from=i.speed and "tarp", age=now - i.t, **start)
         # A release with no impact: the puck missed the tarp or the tarp camera missed the puck.
         if self.releases and now - self.releases[0].t > 1.6:
             r = self.releases.popleft()
@@ -372,9 +487,11 @@ class ShotPipeline:
     """The trackers and the fuser. `calibration` has an entry per camera in use. Feed frames in time order; returns a message or None."""
 
     def __init__(self, cfg, venue, calibration):
-        kinds = {"side": SideTracker, "tarp": TarpTracker}
+        kinds = {"side": SideTracker, "tarp": TarpTracker, "stick": StickTracker}
         self.trackers = {k: kinds[k](entry, venue, cfg["tracking"]) for k, entry in calibration.items()}
         self.fuser = ShotFuser(venue, "side" in self.trackers)
+        if "stick" in self.trackers:
+            self.trackers["tarp"].start_of = self.trackers["stick"].start_of
 
     def process(self, name, gray, t):
         """Safe to call from one thread per camera."""
@@ -385,4 +502,8 @@ class ShotPipeline:
             self.fuser.release(found)
         elif isinstance(found, Impact):
             self.fuser.hit(found)
-        return self.fuser.poll(now)
+        message = self.fuser.poll(now)
+        if message is None and isinstance(found, Handled):
+            at = {"x": None} if found.x is None else {"x": round(found.x, 3), "z": round(found.z, 3)}
+            return {"type": "puck", **at, "age": round(max(0, now - found.t), 4)}
+        return message

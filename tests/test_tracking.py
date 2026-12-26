@@ -174,3 +174,57 @@ def test_a_puck_lying_by_the_tarp_is_not_another_shot(x, y, mph):
     shot, pipe = scene.shot(x, y, mph, 0.3), ShotPipeline(CFG, VENUE, scene.calibration(("tarp",)))
     found = [m for name, img, t, _ in frames(scene, shot, 0.3, end=3.0, names=("tarp",)) if (m := pipe.fuse(pipe.process(name, img, t), t))]
     assert len(found) == 1 and np.hypot(found[0]["x"] - x, found[0]["y"] - y) < 0.05, found
+
+
+@pytest.mark.parametrize("names", [("stick", "tarp"), ("side", "tarp", "stick")])
+@pytest.mark.parametrize("seed,x,y,mph", [(1, 0.5, 0.8, 50), (2, -0.6, 0.2, 65), (3, 0, 1.0, 40), (4, 0.7, 0.3, 80), (5, -0.3, 0.6, 30)])
+def test_the_puck_is_followed_on_the_pad_and_into_the_shot(names, seed, x, y, mph):
+    scene = SyntheticVenue(VENUE, seed)
+    shot, pipe = scene.shot(x, y, mph, 1.2, scene.stickhandling()), ShotPipeline(CFG, VENUE, scene.calibration(names))
+    hits, off, seen, gone = [], [], 0, False
+    for name, img, t, _ in frames(scene, shot, 1.2, end=2.4, names=names):
+        m = pipe.fuse(pipe.process(name, img, t), t)
+        if m and m["type"] == "puck" and t < 1.2:
+            px, _, pz = shot(t - m["age"])
+            off.append(np.hypot(m["x"] - px, m["z"] - pz))
+        elif m and m["type"] == "puck":
+            gone = gone or m["x"] is None
+        elif m:
+            hits.append(m)
+    print(f"{len(off)} sightings in 1.2 s, off by {np.mean(off) * 100:.1f} cm, at most {max(off) * 100:.1f}")
+    assert len(off) > 60 and max(off) < 0.04 and gone
+    assert [m["type"] for m in hits] == ["shot"]
+    m = hits[0]
+    print("left from", m["from"], "really", shot.start, "speed", m["speed"] / shot.launch_speed)
+    assert np.hypot(m["x"] - x, m["y"] - y) < 0.04
+    assert abs(m["from"][0] - shot.start[0]) < 0.12 and abs(m["from"][1] - shot.start[1]) < 0.6
+    assert abs(m["speed"] / shot.launch_speed - 1) < 0.08
+
+
+def test_a_waiting_puck_is_not_the_one_in_play():
+    import cv2
+    scene = SyntheticVenue(VENUE, 1)
+    pipe, D = ShotPipeline(CFG, VENUE, scene.calibration(("stick", "tarp"))), VENUE["puck_to_tarp"]
+    path = scene.shot(0, 0.5, 50, 9, scene.stickhandling())
+    seen = []
+    for i in range(120):
+        img = scene.frame("stick", i / 120, path)
+        spare = scene.cams["stick"].project(scene.disc + [-0.9, 0.0127, D - 0.1])[0]
+        cv2.fillConvexPoly(img, cv2.convexHull(spare.astype(np.int32)), 28)
+        m = pipe.fuse(pipe.process("stick", img, i / 120), i / 120)
+        if m and i > 30:
+            seen.append(np.hypot(m["x"] - path(i / 120)[0], m["z"] - path(i / 120)[2]))
+    assert len(seen) > 40 and max(seen) < 0.04
+
+
+def test_the_stick_camera_keeps_up():
+    import time
+    scene = SyntheticVenue(VENUE, 1)
+    pipe, img = ShotPipeline(CFG, VENUE, scene.calibration(("stick", "tarp"))), scene.frame("stick", 0, scene.shot(0, 0.5, 50, 9, scene.stickhandling()))
+    took = []
+    for i in range(60):
+        a = time.perf_counter()
+        pipe.process("stick", img, i / 120)
+        took.append(time.perf_counter() - a)
+    print(f"{np.median(took) * 1000:.1f} ms a frame")
+    assert np.median(took) < 0.006

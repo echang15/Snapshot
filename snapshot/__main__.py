@@ -14,10 +14,10 @@ def main():
     sub.add_parser("setup", help="set up the room and cameras on screen, step by step")
     sub.add_parser("cameras", help="list connected cameras")
     c = sub.add_parser("calibrate", help="calibrate a camera")
-    c.add_argument("camera", choices=["tarp", "side"])
+    c.add_argument("camera", choices=["tarp", "side", "stick"])
     c.add_argument("--click", action="store_true", help="tarp: click the image corners instead of using the pattern")
     n = sub.add_parser("lens", help="measure a camera's lens; do this once, before mounting it")
-    n.add_argument("camera", choices=["tarp", "side"])
+    n.add_argument("camera", choices=["tarp", "side", "stick"])
     r = sub.add_parser("record", help="record the cameras to clips/<name>")
     r.add_argument("name")
     r.add_argument("--seconds", type=float, default=20)
@@ -25,12 +25,16 @@ def main():
     p.add_argument("name")
     t = sub.add_parser("roster", help="get the team's roster from its site, with pictures from a folder")
     t.add_argument("folder", type=Path, help="pictures named like jane-doe.png")
+    sub.add_parser("voice", help="install the announcer's voice (about 550 MB, in data/voice)")
     a = ap.parse_args()
     cfg = config.load()
 
     if a.cmd == "cameras":
         from .capture import list_cameras
         list_cameras()
+    elif a.cmd == "voice":
+        from .voice import install
+        install()
     elif a.cmd == "roster":
         from .roster import update
         update(a.folder)
@@ -42,7 +46,7 @@ def main():
         calibrate_lens(cfg, a.camera)
     elif a.cmd == "calibrate":
         from . import calibrate
-        if a.camera == "side" or a.click:
+        if a.camera != "tarp" or a.click:
             calibrate.calibrate_by_clicking(cfg, a.camera)
         else:
             calibrate.calibrate_tarp_auto(cfg)

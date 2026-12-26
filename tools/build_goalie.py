@@ -381,66 +381,129 @@ def skate(side):
                        surface(n + "Steel", blade, lo, hi, 0.0025, material(n + "Steel", color=(205, 208, 212), rough=0.22, metal=1.0), None, 4000)])
 
 
+def curve(pts, n=12):
+    """A smooth closed outline through the points."""
+    p = np.array(pts, float)
+    a, b, c, d = np.roll(p, 1, 0), p, np.roll(p, -1, 0), np.roll(p, -2, 0)
+    t = (np.arange(n) / n)[:, None, None]
+    return (0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t ** 2 + (3 * b - a - 3 * c + d) * t ** 3)).transpose(1, 0, 2).reshape(-1, 2)
+
+
+def flat(outline, half=0.26, px=1040):
+    """Signed distance (negative inside) to a flat outline, as a function of x and y."""
+    k = px / (2 * half)
+    m = np.zeros((px, px), np.uint8)
+    cv2.fillPoly(m, [np.int32((np.array(outline) + half) * k * 16)], 1, cv2.LINE_8, 4)
+    far = [cv2.distanceTransform(v, cv2.DIST_L2, 5) for v in (m, 1 - m)]
+    d = cv2.GaussianBlur((far[1] - far[0]) / k, (0, 0), 1.5)
+    def at(x, y):
+        i, j = (np.clip((np.asarray(v, np.float32) + half) * k - 0.5, 0, px - 1) for v in (x, y))
+        shape = i.shape
+        return cv2.remap(d, i.reshape(shape[0], -1), j.reshape(shape[0], -1), cv2.INTER_LINEAR).reshape(shape)
+    return at
+
+
 def glove():
-    """Catching glove, open to the shooter. Origin at the pocket centre."""
+    """Catching glove, palm to the shooter: thumb on the shooter's left, fingers on the right, a laced web
+    between them and a wide cuff over the wrist. Origin at the pocket; q is the glove before it is tilted."""
+    TILT = -18
+    fingers = curve([(-0.070, -0.090), (0.020, -0.100), (0.098, -0.090), (0.140, -0.048), (0.163, 0.015), (0.160, 0.080), (0.132, 0.132), (0.088, 0.164),
+                     (0.040, 0.172), (0.016, 0.160), (0.006, 0.105), (-0.006, 0.050), (-0.030, 0.012), (-0.066, -0.020)])
+    thumb = curve([(-0.050, -0.092), (-0.104, -0.088), (-0.140, -0.040), (-0.155, 0.020), (-0.152, 0.078), (-0.128, 0.122), (-0.098, 0.134),
+                   (-0.076, 0.116), (-0.066, 0.070), (-0.048, 0.026), (-0.030, -0.020)])
+    web = curve([(-0.086, 0.122), (-0.040, 0.150), (0.024, 0.164), (0.020, 0.100), (0.004, 0.030), (-0.030, -0.010), (-0.060, 0.030), (-0.078, 0.080)])
+    whole = curve([(-0.050, -0.100), (-0.104, -0.092), (-0.140, -0.040), (-0.155, 0.020), (-0.152, 0.078), (-0.128, 0.122), (-0.090, 0.140), (-0.030, 0.156), (0.036, 0.172),
+                   (0.088, 0.164), (0.132, 0.132), (0.160, 0.080), (0.163, 0.015), (0.140, -0.048), (0.098, -0.092), (0.020, -0.104)])
+    in_fingers, in_thumb, in_web = flat(fingers), flat(thumb), flat(web)
+    cuff = flat([(-0.112, -0.088), (0.092, -0.088), (0.106, -0.182), (0.086, -0.192), (-0.108, -0.192), (-0.124, -0.182)])
+
+    def depth(x, y):
+        """How far forward the catching face is: a deep pocket below the web, rising to the rim."""
+        far = np.sqrt(((x + 0.012) / 0.150) ** 2 + ((y - 0.052) / 0.150) ** 2)
+        return -0.082 + 0.112 * np.clip(far, 0, 1.25) ** 1.8
+
+    def slab(side, z, thick, r):
+        """A padded sheet with rounded edges."""
+        a, b = side + r, np.abs(z) - (thick - r)
+        return np.hypot(np.maximum(a, 0), np.maximum(b, 0)) + np.minimum(np.maximum(a, b), 0) - r
+
+    # The bends across the fingers, and the lines between them, all running out from the pocket.
+    between = [((0.046, 0.118), (0.092, 0.176)), ((0.078, 0.070), (0.156, 0.106)), ((0.082, 0.018), (0.172, 0.016))]
+    hinge = [(-0.034, -0.012), (0.016, -0.030), (0.070, -0.058), (0.118, -0.086)]  # where it folds shut
+
     def shell(p):
-        q = turn(p, (0, 0, 0), "z", -18)
-        outer = ball(q, (0, 0.004, -0.028), (0.158, 0.168, 0.105))
-        outer = np.maximum(outer, q[..., 2] - 0.032 - 0.10 * np.abs(q[..., 0]) + 0.05 * q[..., 1])
-        inner = ball(q, (0.004, 0.018, 0.045), (0.131, 0.140, 0.125))
-        d = cut(outer, inner, 0.014)
-        d = join(d, box(turn(q, (-0.03, -0.135, -0.03), "x", 14), (-0.03, -0.128, -0.022), (0.098, 0.052, 0.040), 0.026), 0.02)  # cuff
-        d = join(d, ball(q, (-0.118, -0.018, -0.004), (0.040, 0.088, 0.046)), 0.018)  # thumb
-        gap = tube(q, (-0.052, 0.10, -0.02), (-0.082, 0.20, 0.0), 0.034, 0.05)  # opening for the T webbing
-        d = cut(d, gap, 0.01)
-        for a in (20, 48, 76):  # finger breaks on the pocket
-            t = np.radians(a)
-            d = d + 0.004 * np.exp(-((q[..., 0] * np.sin(t) - (q[..., 1] - 0.0) * np.cos(t)) / 0.005) ** 2) * (q[..., 0] * np.cos(t) + q[..., 1] * np.sin(t) > 0.04)
-        return d
+        q = turn(p, (0, 0, 0), "z", TILT)
+        x, y = q[..., 0], q[..., 1]
+        z = q[..., 2] - depth(x, y)
+        groove = sum(np.exp(-(np.maximum(tube(q * V(1, 1, 0), (*a, 0), (*b, 0), 0), 0) / 0.0055) ** 2) for a, b in between)
+        groove = 0.007 * groove + 0.005 * np.exp(-(path(q * V(1, 1, 0), [(*a, 0) for a in hinge], 0) / 0.006) ** 2)
+        f = slab(in_fingers(x, y), z, 0.020, 0.017) + groove * (z > 0)
+        t = slab(in_thumb(x, y), z - 0.006, 0.023, 0.020)
+        d = np.minimum(join(f, t, 0.004), slab(in_web(x, y) - 0.006, z + 0.002, 0.007, 0.005))  # the web, set back a little
+        wrist = slab(cuff(x, y), q[..., 2] - 0.012 + 1.5 * x ** 2, 0.017, 0.014)
+        d = join(d, wrist, 0.006)
+        # The back of the hand and the sleeve's end.
+        d = join(d, ball(q, (0.030, -0.020, -0.075), (0.085, 0.105, 0.042)), 0.02)
+        return join(d, tube(q, (-0.008, -0.060, -0.060), (-0.012, -0.105, -0.055), 0.060, 0.062), 0.02)
+
+    rim = whole[(whole[:, 1] > -0.078)]
+    start = int(np.argmax(np.hypot(*np.diff(rim, axis=0, append=rim[:1]).T)))  # open at the cuff
+    rim = np.roll(rim, -start - 1, 0)
+    face = lambda xy, up=0.0: np.array([[x, y, depth(x, y) + up] for x, y in np.atleast_2d(xy)])
 
     def binding(p):
-        q = turn(p, (0, 0, 0), "z", -18)
-        t = np.linspace(-0.25 * np.pi, 1.30 * np.pi, 40)
-        ring = np.stack([0.148 * np.cos(t), 0.158 * np.sin(t) + 0.004, 0.026 + 0.10 * np.abs(0.148 * np.cos(t)) - 0.05 * 0.158 * np.sin(t)], 1)
-        return path(q, ring, 0.0135)
+        q = turn(p, (0, 0, 0), "z", TILT)
+        return path(q, face(rim * 0.985, 0.012), 0.0075)
 
     def laces(p):
-        q = turn(p, (0, 0, 0), "z", -18)
-        out = [tube(q, (-0.052, 0.085, -0.055), (-0.082, 0.160, 0.012), 0.010)]
-        for i in range(6):
-            u = i / 5
-            c = np.array([-0.052, 0.085, -0.055]) * (1 - u) + np.array([-0.082, 0.160, 0.012]) * u
-            out += [tube(q, c, c + [0.050, 0.012 - 0.03 * u, 0.012], 0.0042), tube(q, c, c + [-0.044, -0.022, 0.012], 0.0042)]
-        for k in (-0.030, 0.026):  # cross-laces that turn the T into a web
-            out.append(tube(q, (-0.052 + k, 0.085 - 0.012 * np.sign(k) * (k < 0), -0.046), (-0.082 + k, 0.158 - abs(k) * 0.35, 0.020), 0.0042))
+        q = turn(p, (0, 0, 0), "z", TILT)
+        out, mix = [], lambda a, b, u: np.array(a) * (1 - u) + np.array(b) * u
+        left, mid, right = ((-0.080, 0.112), (-0.050, 0.022)), ((-0.034, 0.140), (-0.028, 0.012)), ((0.014, 0.150), (-0.006, 0.036))
+        for i in range(6):  # zigzags from the strap to the thumb and to the fingers
+            u, v = i / 6 + 0.04, (i + 0.5) / 6 + 0.04
+            for edge, out_by in ((left, -0.012), (right, 0.012)):
+                a, b, c = mix(*edge, u) + [out_by, 0], mix(*mid, v), mix(*edge, u + 1 / 6) + [out_by, 0]
+                out += [path(q, face([a, (a + b) / 2, b], 0.014), 0.0032), path(q, face([b, (b + c) / 2, c], 0.014), 0.0032)]
+        step = np.r_[0, np.cumsum(np.hypot(*np.diff(rim, axis=0).T))]
+        for s in np.arange(0.03, step[-1] - 0.025, 0.026):  # stitched over the binding all the way round
+            c = np.array([np.interp(s, step, rim[:, k]) for k in (0, 1)])
+            n = c - [0.0, 0.03]
+            n /= np.hypot(*n)
+            a, b = face([c * 0.985 - n * 0.013, c * 0.985 + n * 0.002], 0.0215)
+            b[2] -= 0.004
+            out.append(tube(q, a, b, 0.0030))
         return np.min(out, 0)
 
-    c = Sheet(-0.21, 0.21, -0.23, 0.21, 1536, (226, 226, 222), 0.62)
-    r = np.radians(18)
+    c = Sheet(-0.22, 0.22, -0.24, 0.20, 1536, WHITE, 0.45)
+    r = np.radians(-TILT)
     qx, qy = np.cos(r) * c.X - np.sin(r) * c.Y, np.sin(r) * c.X + np.cos(r) * c.Y
-    c.fill(qy < -0.080, WHITE, 0.4, 0.45)
-    c.fill((qy < -0.098) & (qy > -0.124), GREEN, 0.3, 0.42)
-    c.fill((qy < -0.130) & (qy > -0.140), GOLD, 0.3, 0.42)
-    c.fill((qx < -0.088) & (qy > -0.080), GREEN, 0.4, 0.45)
-    far = np.hypot(qx / 0.131, (qy - 0.018) / 0.140)
-    c.fill((far > 0.80) & (qy > -0.080) & (qx >= -0.088), GREEN, 0.5, 0.45)
-    c.fill((far > 0.755) & (far < 0.80) & (qy > -0.080) & (qx >= -0.088), GOLD, 0.4, 0.45)
-    back = lambda pts: [(np.cos(-r) * x - np.sin(-r) * y, np.sin(-r) * x + np.cos(-r) * y) for x, y in pts]
-    for l in ([(-0.2, -0.080), (0.2, -0.080)], [(-0.2, -0.127), (0.2, -0.127)], [(-0.088, -0.08), (-0.088, 0.2)]):
+    back = lambda pts: [(np.cos(r) * x + np.sin(r) * y, -np.sin(r) * x + np.cos(r) * y) for x, y in pts]
+    soft = lambda d: np.clip(0.5 - d * c.k, 0, 1).astype(np.float32)
+    f, t, w = in_fingers(qx, qy), in_thumb(qx, qy), in_web(qx, qy)
+    pocket = np.hypot((qx + 0.012) / 0.092, (qy - 0.036) / 0.100) - 1
+    c.fill(soft(f), WHITE, 0.4, 0.45)
+    c.fill(soft(np.maximum(f - 0.012, -pocket * 0.095)) * (qy > -0.088), GREEN, 0.5, 0.42)  # finger panels
+    c.fill(soft(np.maximum(f, np.abs(pocket * 0.095 - 0.004) - 0.004)), GOLD, 0.4, 0.42)
+    c.fill(soft(t), WHITE, 0.5, 0.45)
+    c.fill(soft(np.maximum(t - 0.012, qx + 0.098 - 0.18 * np.maximum(-qy, 0))), GREEN, 0.5, 0.42)
+    c.fill(soft(np.maximum(t, np.abs(qx + 0.094 - 0.18 * np.maximum(-qy, 0)) - 0.004)), GOLD, 0.4, 0.42)
+    c.fill(soft(np.maximum(w - 0.008, np.maximum(-f, -t))), (34, 36, 38), 0.3, 0.5)
+    c.fill((qy < -0.089).astype(np.float32), WHITE, 0.4, 0.42)
+    c.fill(((qy < -0.112) & (qy > -0.160)).astype(np.float32), GREEN, 0.4, 0.42)
+    for y0 in (-0.107, -0.165):
+        c.fill((np.abs(qy - y0) < 0.0045).astype(np.float32), GOLD, 0.3, 0.42)
+    c.text("KNIGHTS", back([(-0.010, -0.136)])[0], 0.027, WHITE, TILT, 0.15, 0.4, 0.4)
+    for l in [hinge, [(-0.2, -0.112), (0.2, -0.112)], [(-0.2, -0.160), (0.2, -0.160)], *[list(b) for b in between]]:
         c.seam(back(l))
-    t = np.linspace(0, 2 * np.pi, 60)
-    for k in (0.55, 0.78):
-        c.seam(back(np.stack([0.131 * k * np.cos(t), 0.140 * k * np.sin(t) + 0.018], 1).tolist()))
-    c.text("KNIGHTS", back([(0.0, -0.111)])[0], 0.015, WHITE, -18, 0.15, 0.3, 0.42)
-    palm = np.exp(-(((qx - 0.01) / 0.06) ** 2 + ((qy - 0.02) / 0.065) ** 2) ** 1.5)  # rubber-stained where pucks land
-    c.color *= (1 - (0.36 * palm * np.clip(0.8 + 0.25 * noise(c.shape, 0.02 * c.k, 3), 0, 1.3))[..., None])
+    palm = np.exp(-(((qx - 0.004) / 0.062) ** 2 + ((qy - 0.02) / 0.066) ** 2) ** 1.5)  # rubber-stained where pucks land
+    c.color *= (1 - (0.30 * palm * np.clip(0.8 + 0.25 * noise(c.shape, 0.02 * c.k, 3), 0, 1.3))[..., None])
     c.leather(0.02, 0.8)
-    c.scan("fabric_leather_01", 0.16, 0.6)
-    c.wear(20, 0.02)
-    lo, hi = (-0.20, -0.22, -0.15), (0.20, 0.20, 0.07)
-    return combine("glove", [surface("gloveShell", shell, lo, hi, 0.003, material("gloveShell", c, shine=0.35), c, 32000, 0.09),
-                             surface("gloveBinding", binding, lo, hi, 0.0035, material("gloveBinding", color=BLACK, rough=0.42), None, 9000),
-                             surface("gloveLaces", laces, lo, hi, 0.0025, material("gloveLaces", color=(238, 238, 234), rough=0.75), None, 9000)])
+    c.scan("fabric_leather_01", 0.16, 0.5)
+    c.wear(16, 0.015)
+    lo, hi = (-0.22, -0.24, -0.15), (0.22, 0.20, 0.09)
+    return combine("glove", [surface("gloveShell", shell, lo, hi, 0.0028, material("gloveShell", c, shine=0.35), c, 40000, 0.06),
+                             surface("gloveBinding", binding, lo, hi, 0.003, material("gloveBinding", color=BLACK, rough=0.42), None, 9000),
+                             surface("gloveLaces", laces, lo, hi, 0.0022, material("gloveLaces", color=(238, 238, 234), rough=0.75), None, 16000)])
 
 
 def blocker():

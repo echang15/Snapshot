@@ -3,10 +3,17 @@
 const UPPER = 0.34, FORE = 0.31;
 export const SHOULDER = 0.225, REACH = 0.64; // half the width between his shoulders; shoulder to hand, m
 
+/** How far he holds the glove out in front of him, m: more when he catches close to his body, so it clears his chest, but never past his arm's length. */
+export function gloveOut(pose) {
+  const [x, y] = pose.glove, [nx, ny] = pose.neck, near = Math.min(1, Math.max(0, (0.48 - Math.abs(x - nx)) / 0.14));
+  const room = Math.sqrt(Math.max(0, ((UPPER + FORE) * 0.99) ** 2 - (x - nx - SHOULDER) ** 2 - (y - ny + 0.06) ** 2));
+  return Math.max(0.085, Math.min(0.085 + 0.15 * near, room));
+}
+
 export function skeleton(pose) {
   const neck = [pose.neck[0], pose.neck[1], 0.0], hip = [pose.hip[0], pose.hip[1], -0.13];
   const arm = (hand, s) => {
-    const sh = [neck[0] + s * SHOULDER, pose.neck[1] - 0.06, -0.035], h = [pose[hand][0], pose[hand][1], 0.05];
+    const sh = [neck[0] + s * SHOULDER, pose.neck[1] - 0.06, -0.035], h = [pose[hand][0], pose[hand][1], hand === 'glove' ? gloveOut(pose) - 0.035 : 0.05];
     const d = h.map((v, i) => v - sh[i]), len = Math.hypot(...d), reach = Math.min(len, (UPPER + FORE) * 0.995);
     const wrist = sh.map((v, i) => v + d[i] / len * reach);
     // Elbow: out to the side, a little down and back, at the distance the arm bones allow.

@@ -120,7 +120,7 @@ def test_custom_difficulties_have_their_own_records(store):
         store.add_round(p, {**SETUP, "goalie": goalie, "mode": "timed", "score": score, "goals": 2, "shots": 5})
     assert {b["goalie"]: b["score"] for b in store.player(p, "camera")["best"]["timed"]} == {
         "custom-70-1-1-3-50": 900, "custom-75-1-1-3-50": 400, "beginner": 300}
-    for bad in ("custom", "custom-70-0-1-3-50", "custom-70-1-1-3-50x", "", None, 3):
+    for bad in ("custom", "custom-70-1-1-3-50-11", "custom-70-0-1-3-50", "custom-70-1-1-3-50x", "", None, 3):
         with pytest.raises(Invalid):
             store.add_round(p, {**SETUP, "goalie": bad, "mode": "timed", "score": 1, "goals": 1, "shots": 1})
 

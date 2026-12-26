@@ -189,8 +189,10 @@ LIMITS = {
     ("venue", "image_height_ft"): (2, 12, "Picture height"), ("venue", "image_bottom_ft"): (-1, 6, "Picture's bottom edge"),
     ("side_camera_ft", "from_tarp"): (0, 40, "Side camera from tarp"), ("side_camera_ft", "height"): (0, 15, "Side camera height"),
     ("side_camera_ft", "right_of_shooting_line"): (-40, 40, "Side camera from the shooting line"), ("display_lag_ms",): (0, 500, "Picture delay"),
+    ("pad_ft", "far"): (0, 40, "Pad's far edge"), ("pad_ft", "near"): (1, 45, "Pad's near edge"),
+    ("pad_ft", "width"): (1, 20, "Pad width"), ("pad_ft", "centre"): (-10, 10, "Pad off centre"),
     ("tracking", "threshold"): (5, 200, "Puck darkness"),
-    **{("cameras", c, k): v for c in ("tarp", "side") for k, v in {"index": (0, 31, "Camera number"), "exposure": (-14, 10000, "Exposure")}.items()},
+    **{("cameras", c, k): v for c in ("tarp", "side", "stick") for k, v in {"index": (0, 31, "Camera number"), "exposure": (-14, 10000, "Exposure")}.items()},
 }
 
 
@@ -199,9 +201,9 @@ def change_settings(cfg, changes):
     todo = []
     for name, value in changes.items():
         path = tuple(name.split("."))
-        if path == ("cameras", "side", "enabled"):
+        if path in (("cameras", "side", "enabled"), ("cameras", "stick", "enabled")):
             if not isinstance(value, bool):
-                raise Invalid("Bad side camera setting")
+                raise Invalid("Bad camera setting")
         elif path == ("side_marks_ft",):
             value = _marks(value)
         else:
@@ -215,6 +217,9 @@ def change_settings(cfg, changes):
             if path[-1] == "right_of_shooting_line" and abs(value) < 2:
                 raise Invalid("The side camera must be at least 2 ft from the shooting line")
         todo.append((path, value))
+    pad = {**cfg["pad_ft"], **{path[1]: v for path, v in todo if path[0] == "pad_ft"}}
+    if pad["near"] < pad["far"] + 1:
+        raise Invalid("The pad's near edge must be at least 1 ft further from the tarp than its far edge")
     changed = []
     for path, value in todo:
         at = cfg
@@ -246,5 +251,5 @@ def settings(cfg):
         cams[name] = {**{k: spec[k] for k in ("index", "fps", "exposure")}, "enabled": name == "tarp" or spec.get("enabled", True),
                       "lens": f"lens_{name}" in cal, "calibrated": "no" if not plane else "stale" if calibrate.stale(cfg, name, cal) else "yes",
                       "clicks": calibrate.click_targets(cfg, name)[1]}
-    return {"venue": cfg["venue"], "screen": calibrate.screen(cfg), "side_camera_ft": cfg["side_camera_ft"], "display_lag_ms": cfg.get("display_lag_ms", 60),
+    return {"venue": cfg["venue"], "screen": calibrate.screen(cfg), "side_camera_ft": cfg["side_camera_ft"], "pad_ft": cfg["pad_ft"], "display_lag_ms": cfg.get("display_lag_ms", 60),
             "threshold": cfg["tracking"]["threshold"], "marks": [marks[0][0], marks[1][0], marks[2][1]], "cameras": cams}

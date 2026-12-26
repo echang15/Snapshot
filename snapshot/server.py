@@ -14,6 +14,7 @@ from .bench import Bench, set_screen, change_settings, settings
 from .config import MPH, ROOT
 from .players import Invalid, Store
 from .tracking import ShotPipeline
+from .voice import Voice
 
 
 class Hub:
@@ -56,6 +57,13 @@ class Hub:
         return ws
 
 
+def tell(hub, message):
+    if message:
+        if message["type"] != "puck":  # that one comes 60 times a second
+            print(describe(message))
+        hub.send(message)
+
+
 def describe(m):
     if m["type"] == "unseen":
         return f"#{m['id']}: {m['speed'] / MPH:.0f} mph release, but no impact seen on the tarp"
@@ -73,7 +81,7 @@ def needed_calibration(cfg):
     missing = [k for k in wanted if k not in cal]
     if missing:
         raise SystemExit(f"Not calibrated yet: {', '.join(missing)}. Run `python -m snapshot setup` first.")
-    if len(wanted) == 1 and not cal["tarp"]["lens"]:
+    if "side" not in wanted and not cal["tarp"]["lens"]:
         print("*** No lens calibration, so shots will have no speed. Measure the lens in setup, then calibrate the tarp camera again.")
     return {k: cal[k] for k in wanted}
 
@@ -93,9 +101,7 @@ class Tracking:
             found = pipe.process(name, gray, t)
             with lock:
                 message = pipe.fuse(found, t)
-            if message:
-                print(describe(message))
-                self.hub.send(message)
+            tell(self.hub, message)
 
         threads = []
         try:
@@ -127,10 +133,7 @@ def run_replay(cfg, hub, name):
         for cam, gray, t in capture.replay_frames(name):
             origin = origin or time.perf_counter() - t
             time.sleep(max(0, origin + t - time.perf_counter()))
-            message = pipe.fuse(pipe.process(cam, gray, t), t)
-            if message:
-                print(describe(message))
-                hub.send(message)
+            tell(hub, pipe.fuse(pipe.process(cam, gray, t), t))
         print("End of clip.")
 
     threading.Thread(target=work, daemon=True).start()
@@ -147,12 +150,16 @@ def run_synthetic(cfg, hub):
     def work():
         while True:
             x, y = scene.rng.uniform(-0.8, 0.8), scene.rng.uniform(0.02, 1.15)
-            shot, pipe = scene.shot(x, y, scene.rng.uniform(35, 80), 0.2), ShotPipeline(cfg, venue, calibration)
+            hands = scene.stickhandling() if "stick" in names else None
+            shot, pipe = scene.shot(x, y, scene.rng.uniform(35, 80), 0.2, hands), ShotPipeline(cfg, venue, calibration)
+            began = time.perf_counter()
+            for name, img, t, _ in frames(scene, shot, 0.2, start=-3, end=0, fps=60, names=("stick",)) if hands else ():
+                time.sleep(max(0, began + t + 3 - time.perf_counter()))
+                tell(hub, pipe.fuse(pipe.process(name, img, t), t))
             for name, img, t, _ in frames(scene, shot, 0.2, end=1.0, names=names):
                 message = pipe.fuse(pipe.process(name, img, t), t)
-                if message:
-                    print(describe(message))
-                    hub.send(message)
+                tell(hub, message)
+                if message and message["type"] != "puck":
                     break
             time.sleep(4)
 
@@ -372,7 +379,21 @@ def player_routes(store):
             web.get("/api/roster", team), web.get(r"/roster/{key:[a-z0-9-]+}.jpg", picture)]
 
 
-def make_app(cfg, hub, tracking, store):
+def voice_routes(voice):
+    async def ready(_):
+        return web.json_response({"ready": voice.ready})
+
+    async def line(request):
+        d = await body(request)
+        return web.FileResponse(await asyncio.to_thread(voice.line, d.get("text"), d.get("voice")), headers={"Content-Type": "audio/wav"})
+
+    async def close(_):
+        voice.close()
+
+    return [web.get("/api/voice", ready), web.post("/api/voice", line)], close
+
+
+def make_app(cfg, hub, tracking, store, voice=None):
     app = web.Application(middlewares=[errors_as_json])
 
     async def start(_):
@@ -401,7 +422,9 @@ def make_app(cfg, hub, tracking, store):
     app.on_shutdown.append(stop)
     routes, let_go = setup_routes(cfg, hub, tracking)
     app.on_cleanup.append(let_go)
-    app.add_routes(player_routes(store) + routes)
+    lines, hush = voice_routes(voice or Voice())
+    app.on_cleanup.append(hush)
+    app.add_routes(player_routes(store) + routes + lines)
     app.add_routes([web.get("/", index), web.get("/ws", hub.connect), web.get("/api/venue", venue),
                     web.get("/api/pattern.png", png(calibrate.pattern_image)),
                     web.get("/api/board.png", png(calibrate.board_image)), web.static("/", ROOT / "game")])

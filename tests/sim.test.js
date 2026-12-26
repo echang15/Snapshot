@@ -141,7 +141,8 @@ test('every dial does what it says', () => {
 
 test('difficulty names round-trip and nonsense is refused', () => {
   for (const k in PRESETS) assert.equal(goalieId(dialsOf(k)), k);
-  assert.equal(goalieId([75, 2, 3, 4, 60]), 'custom-75-2-3-4-60'); assert.deepEqual(dialsOf('custom-75-2-3-4-60'), [75, 2, 3, 4, 60]);
+  assert.equal(goalieId([75, 2, 3, 4, 60, 4]), 'custom-75-2-3-4-60'); assert.deepEqual(dialsOf('custom-75-2-3-4-60'), [75, 2, 3, 4, 60, 4]); // from before patience existed
+  assert.equal(goalieId([75, 2, 3, 4, 60, 9]), 'custom-75-2-3-4-60-9'); assert.deepEqual(dialsOf('custom-75-2-3-4-60-9'), [75, 2, 3, 4, 60, 9]);
   for (const bad of ['custom-10-1-1-1-50', 'custom-75-2', 'toString', '']) assert.equal(dialsOf(bad), null);
 });
 
@@ -165,4 +166,11 @@ test('he has several ways to go down, and each covers the ice where the puck is 
     for (let x = 0; x <= 0.6; x += 0.05) assert.ok(hitPart(pose, pose.x + plan.side * x, 0.05), `${plan.style} leaves a gap at ${x}`);
   }
   assert.deepEqual([...seen].sort(), ['butterfly-1', 'butterfly1', 'half-1', 'half1', 'kick-1', 'kick1']);
+});
+
+test('from the butterfly spot he covers the ice and leaves the top open', () => {
+  const p = spotPlace(venue, SPOTS.frontDown), goals = (spot, low) => { const r = rng(31); let n = 0; for (let i = 0; i < 400; i++) { const st = setStance(LEVELS.college, r, SPOTS[spot].down), [x, y] = drawn(p, (r() * 2 - 1) * 0.8, low ? 0.03 + r() * 0.2 : 0.95 + r() * 0.2); n += shoot(x, y, 60, LEVELS.college, st, () => p, r).result === 'goal'; } return n / 400; };
+  const table = { standing: { low: goals('front', true), high: goals('front', false) }, butterfly: { low: goals('frontDown', true), high: goals('frontDown', false) } }; console.table(table);
+  assert.equal(poseAt(null, setStance(LEVELS.college, rng(1), true), 0).butterfly, 1);
+  assert.ok(table.butterfly.low < table.standing.low && table.butterfly.high > table.standing.high);
 });

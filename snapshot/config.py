@@ -24,7 +24,7 @@ def save(cfg):
 
 
 def cameras(cfg):
-    """The cameras in use. The tarp camera is required; the side camera is optional."""
+    """The cameras in use. The tarp camera is required; the side and stick cameras are optional."""
     return {k: spec for k, spec in cfg["cameras"].items() if k == "tarp" or spec.get("enabled", True)}
 
 
@@ -32,7 +32,14 @@ def venue_m(cfg):
     """Venue measurements in metres."""
     v = {k.removesuffix("_ft"): v * FT for k, v in cfg["venue"].items()}
     v["side_camera"] = {k: x * FT for k, x in cfg["side_camera_ft"].items()}
+    v["pad"] = {k: x * FT for k, x in cfg["pad_ft"].items()}
     return v
+
+
+def pad_corners(pad):
+    """The shooting pad's corners as (right of the picture's middle, distance from the tarp): far left, far right, near right, near left."""
+    l, r = pad["centre"] - pad["width"] / 2, pad["centre"] + pad["width"] / 2
+    return [[l, pad["far"]], [r, pad["far"]], [r, pad["near"]], [l, pad["near"]]]
 
 
 def image_corners_m(cfg):

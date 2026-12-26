@@ -1,10 +1,10 @@
-"""Renders what the two cameras would see, so the tracker can be tested without hardware."""
+"""Renders what the cameras would see, so the tracker can be tested without hardware."""
 from math import hypot
 
 import cv2
 import numpy as np
 
-from .config import MPH
+from .config import MPH, pad_corners
 from .geometry import fit_plane
 
 G = 9.81
@@ -39,6 +39,7 @@ class SyntheticVenue:
             "side": Camera((venue["puck_x"] + c["right_of_shooting_line"], c["height"], c["from_tarp"]),
                            (venue["puck_x"], 0.7, c["from_tarp"]), 72),
             "tarp": Camera((1.3, 2.3, 3.4), (0, 0.7, 0), 60, k1=-0.12),
+            "stick": Camera((venue["puck_x"] + 0.6, 2.7, D + 0.5), (venue["puck_x"], 0, D - 0.1), 72, k1=-0.05),
         }
         self.rng = np.random.default_rng(seed)
         self.noise = [np.clip(self.rng.normal(0, 4, SIZE[::-1]), -20, 20).astype(np.int8) for _ in range(5)]
@@ -53,19 +54,28 @@ class SyntheticVenue:
         tarp = np.array([[-1.2, 1.4], [1.2, 1.4], [1.2, 0], [-1.2, 0]], float)
         side = np.array([[1, 0], [D - 1, 0], [D - 1, 1.2], [1, 1.2]], float)
         x0 = self.venue["puck_x"]
-        p3 = {"tarp": [(x, y, 0) for x, y in tarp], "side": [(x0, h, d) for d, h in side]}
-        plane = {"tarp": tarp, "side": side}
+        pad = pad_corners(self.venue["pad"])
+        p3 = {"stick": [(x, 0, z) for x, z in pad], "tarp": [(x, y, 0) for x, y in tarp], "side": [(x0, h, d) for d, h in side]}
+        plane = {"stick": pad, "tarp": tarp, "side": side}
         return {k: fit_plane(self.cams[k].project(p3[k])[0], plane[k], self.cams[k].lens if lens else None)[0] for k in names}
 
-    def shot(self, x, y, mph, t0):
-        """Puck path: position at time t. Average speed to the tarp is `mph`."""
-        D, x0 = self.venue["puck_to_tarp"], self.venue["puck_x"]
+    def stickhandling(self):
+        """Somebody moving the puck about on the pad: (x, distance from the tarp) at time t."""
+        x0, D, (a, b, c) = self.venue["puck_x"], self.venue["puck_to_tarp"], self.rng.uniform(0, 6.28, 3)
+        return lambda t: (x0 + 0.27 * np.sin(5.2 * t + a) + 0.12 * np.sin(2.1 * t + b), D + 0.16 * np.sin(2.9 * t + c))
+
+    def shot(self, x, y, mph, t0, hands=None):
+        """Puck path: position at time t. Average speed to the tarp is `mph`. hands: how it is handled until the shot."""
+        x0, D = hands(t0) if hands else (self.venue["puck_x"], self.venue["puck_to_tarp"])
         T = hypot(D, x - x0, y - 0.0127) / (mph * MPH)
         v = np.array([(x - x0) / T, (y - 0.0127) / T + G * T / 2, -D / T])
         hit = np.array([x, y, 0.0])
 
         def at(t):
             s = t - t0
+            if s < 0 and hands:
+                px, pz = hands(t)
+                return np.array([px, 0.0127, pz])
             if s < 0:
                 return np.array([x0, 0.0127, D + 0.02])
             if s < T:
@@ -74,12 +84,19 @@ class SyntheticVenue:
             p = hit + np.array([v[0] * 0.05, -0.4, 0.9]) * s - [0, G * s * s / 2, 0]
             return np.array([p[0], max(p[1], 0.0127), p[2] if p[1] > 0.0127 else 0.35])
 
+        at.start = x0, D
         at.impact = t0 + T
         at.launch_speed = float(np.linalg.norm(v))
         return at
 
     def frame(self, name, t, puck=None, t0=None, exposure=0.0006):
         cam, img = self.cams[name], self.base.copy()
+        if puck and name == "stick" and (t0 is None or t < t0 + 0.02):  # the blade against the puck, the shaft, and two shoes
+            x, _, z = puck(t)
+            for quad in ([(x - 0.16, 0, z + 0.045), (x + 0.12, 0, z + 0.045), (x + 0.12, 0, z + 0.07), (x - 0.16, 0, z + 0.07)],
+                         [(x + 0.11, 0.05, z + 0.05), (x + 0.14, 0.05, z + 0.05), (x + 0.5, 1.0, z + 0.9), (x + 0.47, 1.0, z + 0.9)],
+                         *([(a, 0, z + 0.75), (a + 0.11, 0, z + 0.75), (a + 0.11, 0, z + 1.05), (a, 0, z + 1.05)] for a in (0.1, 0.45))):
+                cv2.fillConvexPoly(img, cam.project(quad)[0].astype(np.int32), 45)
         if puck:
             pts = np.concatenate([self.disc + puck(t + e) for e in (0, exposure / 2, exposure)])
             uv, z = cam.project(pts)
@@ -98,7 +115,7 @@ class SyntheticVenue:
 
 def frames(scene, shot=None, t0=None, start=0.0, end=1.0, fps=120, jitter=0.0, names=("side", "tarp")):
     """Yields (camera, image, true time, arrival time) in order. The cameras are not synchronised."""
-    offsets = {k: v for k, v in {"side": 0.0, "tarp": 0.37 / fps}.items() if k in names}
+    offsets = {k: v for k, v in {"side": 0.0, "tarp": 0.37 / fps, "stick": 0.7 / fps}.items() if k in names}
     for i in range(int((end - start) * fps)):
         for name, off in offsets.items():
             t = start + i / fps + off

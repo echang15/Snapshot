@@ -28,6 +28,14 @@ class PlaneMap:
     def __call__(self, pixels):
         return cv2.perspectiveTransform(normalise(pixels, self.lens)[:, None], self.H)[:, 0]
 
+    def pixels(self, metres):
+        """The reverse: where points of the plane appear in the picture."""
+        n = cv2.perspectiveTransform(np.asarray(metres, np.float64).reshape(-1, 1, 2), np.linalg.inv(self.H))
+        if self.lens:
+            rays = np.concatenate([n, np.ones((len(n), 1, 1))], 2)
+            n = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), np.array(self.lens["K"], np.float64), np.array(self.lens["dist"], np.float64))[0]
+        return n.reshape(-1, 2)
+
     def camera_position(self):
         """Where the camera is, in metres, worked out from how the plane looks to it. Needs the lens."""
         if not self.lens:

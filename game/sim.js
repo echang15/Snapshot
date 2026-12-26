@@ -11,44 +11,48 @@ export const NET = { halfW: 0.9144, h: 1.2192, post: 0.030 };
 export const PUCK = { r: 0.038, halfH: 0.0127 };
 export const FALLBACK_SPEED = 50 * MPH; // used for flight only, never displayed
 
-// ---- Difficulty. Every goalie is a setting of five dials.
+// ---- Difficulty. Every goalie is a setting of six dials.
 export const DIALS = [
   { name: 'Goalie size', min: 60, max: 100, step: 5, unit: '%' },
   { name: 'Reactions', min: 1, max: 10, step: 1, unit: '' },
   { name: 'Quickness', min: 1, max: 10, step: 1, unit: '' },
   { name: 'Positioning', min: 1, max: 10, step: 1, unit: '' },
   { name: 'Your skating speed', min: 40, max: 120, step: 10, unit: '%' }, // shootout and rush
+  { name: 'Patience', min: 1, max: 10, step: 1, unit: '' }, // against dekes; needs the stick camera, see guard.js
 ];
 export const PRESETS = {
-  beginner: { label: 'Beginner', dials: [70, 1, 1, 3, 50] },
-  kids:     { label: 'Kids', dials: [85, 4, 3, 5, 70] },
-  youth:    { label: 'Youth', dials: [100, 7, 7, 6, 90] },
-  junior:   { label: 'High school', dials: [100, 8, 8, 7, 100] },
-  college:  { label: 'College', dials: [100, 9, 9, 8, 100] },
-  pro:      { label: 'Pro', dials: [100, 10, 10, 10, 100] },
+  beginner: { label: 'Beginner', dials: [70, 1, 1, 3, 50, 1] },
+  kids:     { label: 'Kids', dials: [85, 4, 3, 5, 70, 2] },
+  youth:    { label: 'Youth', dials: [100, 7, 7, 6, 90, 4] },
+  junior:   { label: 'High school', dials: [100, 8, 8, 7, 100, 6] },
+  college:  { label: 'College', dials: [100, 9, 9, 8, 100, 8] },
+  pro:      { label: 'Pro', dials: [100, 10, 10, 10, 100, 10] },
 };
 
-/** The saved name for a set of dials: a preset's, or custom-70-1-1-3-50. Records are kept per name. */
+/** The saved name for a set of dials: a preset's, or custom-70-1-1-3-50. Records are kept per name.
+ * A sixth number is patience; names from before it existed leave it out, which means the same as positioning. */
 export function goalieId(dials) {
-  return Object.keys(PRESETS).find((k) => PRESETS[k].dials.every((v, i) => v === dials[i])) || 'custom-' + dials.join('-');
+  return Object.keys(PRESETS).find((k) => PRESETS[k].dials.every((v, i) => v === dials[i])) || 'custom-' + (dials[5] === dials[3] ? dials.slice(0, 5) : dials).join('-');
 }
 export function dialsOf(id) {
   if (Object.hasOwn(PRESETS, id)) return [...PRESETS[id].dials];
-  const d = /^custom(-\d+){5}$/.test(id) ? id.split('-').slice(1).map(Number) : null;
+  const d = /^custom(-\d+){5,6}$/.test(id) ? id.split('-').slice(1).map(Number) : null; if (d?.length === 5) d.push(d[3]);
   return d?.every((v, i) => v >= DIALS[i].min && v <= DIALS[i].max) ? d : null;
 }
 /**
  * The goalie behind a saved name (College if unknown). react: s before he moves. hand: glove/blocker m/s.
  * drop: s to reach the butterfly. slide: lateral m/s. noise: read error in m. drift: how far off-angle
  * he may set up. lag: s behind a shooter who is moving across. pace: skating speed in rushes.
+ * bite: chance of falling for a good deke. read: s until he acts on one.
  */
 export function levelFor(id) {
-  const dials = dialsOf(id) || PRESETS.college.dials, [size, react, quick, place, pace] = dials;
+  const dials = dialsOf(id) || PRESETS.college.dials, [size, react, quick, place, pace, patience] = dials;
   const dial = (v, slow, fast) => slow * (fast / slow) ** ((v - 1) / 9); // each step changes it by the same percentage
   return {
     label: PRESETS[id]?.label || (dialsOf(id) ? 'Custom' : 'College'), size: size / 100, pace: pace / 100,
     react: dial(react, 1.1, 0.15), hand: dial(quick, 0.8, 4.2), drop: dial(quick, 1.3, 0.32), slide: dial(quick, 0.2, 1.0),
     noise: dial(place, 0.25, 0.09), drift: dial(place, 0.5, 0.05), lag: dial(place, 0.7, 0.15),
+    bite: 0.95 - (patience - 1) / 9 * 0.85, read: 0.05 + 0.3 * dial(react, 1.1, 0.15),
   };
 }
 export const LEVELS = Object.fromEntries(Object.keys(PRESETS).map((k) => [k, levelFor(k)]));
@@ -60,10 +64,12 @@ const mix2 = (a, b, u) => [mix(a[0], b[0], u), mix(a[1], b[1], u)];
 
 // Where shots are taken from, in feet: `out` from the goal line, `side` to the shooter's right.
 // depth: how far off the goal centre the goalie plays. Rink dimensions are standard: faceoff
+// down: he waits on his knees, in the butterfly.
 // traffic: a teammate stands this far in front of the net, screening the goalie. Faceoff
 // dots 20 ft out and 22 ft to each side, blue line 64 ft out.
 export const SPOTS = {
   front:       { label: 'Front of net', side: 0, out: 18, depth: 3 },
+  frontDown:   { label: 'Front, butterfly', side: 0, out: 18, depth: 3, down: true },
   slot:        { label: 'Slot', side: 0, out: 25, depth: 3.5 },
   highSlot:    { label: 'High slot', side: 0, out: 35, depth: 4 },
   leftCircle:  { label: 'Left circle', side: -22, out: 20, depth: 2.6 },
@@ -150,19 +156,21 @@ export function makeRush(kind, venue, level, rng = Math.random) {
  * Real flight from the pad to the measured point (x, y) on the tarp. Past the tarp the puck is
  * virtual, and continues straight into the picture along the line of view. So it goes exactly
  * where it appeared to hit: what you see is what you hit, at any shot distance.
+ * from: where the puck really left the stick, [x, z], if the stick camera saw it.
  */
-export function makeShot(place, x, y, speed) {
+export function makeShot(place, x, y, speed, from) {
   const v = speed || FALLBACK_SPEED;
-  const dx = x - place.puckX, dz = place.puckZ;
+  const [fromX, fromZ] = from || [place.puckX, place.puckZ], dx = x - fromX, dz = fromZ;
   const y0 = PUCK.halfH;
   y = Math.max(y, y0);
   const T = Math.hypot(dx, dz, y - y0) / v; // `speed` is the average speed to the tarp
   const vel = { x: dx / T, y: (y - y0) / T + G * T / 2, z: -dz / T };
   const at = (t) => ({
-    x: place.puckX + vel.x * t,
-    y: Math.max(y0, t <= T ? y0 + vel.y * t - G * t * t / 2 : place.viewY + (y - place.viewY) * t / T),
-    z: place.puckZ + vel.z * t,
+    x: t <= T ? fromX + vel.x * t : place.puckX + (x - place.puckX) * beyond(t),
+    y: Math.max(y0, t <= T ? y0 + vel.y * t - G * t * t / 2 : place.viewY + (y - place.viewY) * beyond(t)),
+    z: fromZ + vel.z * t,
   });
+  const beyond = (t) => (place.puckZ - fromZ - vel.z * t) / place.puckZ; // along the line of view, 1 at the tarp
   return { x, y, speed: speed || null, vel, tarpTime: T, at };
 }
 
@@ -201,11 +209,19 @@ export const SIZE = { head: 0.112, torso: 0.185, hips: 0.15, thigh: 0.115, shoul
 
 export const STICK = 0.80; // blade to blocker hand, m
 
-/** The set position he holds before a shot, relative to being square. Varied so the openings change. wide: -1 upright, 1 low and wide. */
-export function setStance(level, rng = Math.random) {
+/** The set position he holds before a shot, relative to being square. Varied so the openings change. wide: -1 upright, 1 low and wide. down: already in the butterfly. */
+export function setStance(level, rng = Math.random, down = false) {
   const r = () => rng() * 2 - 1;
-  return { size: level.size, x: r() * level.drift, gloveY: r() * 0.12, blockerY: r() * 0.10, wide: r(), traffic: (r() < 0 ? -1 : 1) * (0.12 + 0.38 * rng()) };
+  return { size: level.size, x: r() * level.drift, gloveY: r() * 0.12, blockerY: r() * 0.10, wide: r(), traffic: (r() < 0 ? -1 : 1) * (0.12 + 0.38 * rng()), down: +down };
 }
+
+/** The layout with what he was already doing (see guard.js), t seconds after the puck left. He never comes out past the tarp. */
+export function guarded(place, stance, t = 0) {
+  if (stance.back === undefined) return place;
+  return { ...place, goalieZ: Math.min(Math.max(0, place.goalieZ), place.goalieZ + stance.back), spread: Math.max(place.spread, stance.open * Math.exp(-t / 0.25)) };
+}
+/** How far a push he had already started carries him in t seconds. */
+const coast = (stance, t) => (stance.vx || 0) * 0.13 * (1 - Math.exp(-t / 0.13));
 
 /** First time after the shot that f(t) falls to zero, or null. */
 function firstCrossing(f, until = 4) {
@@ -227,11 +243,11 @@ export function planSave(level, stance, placeAt, shot, rng = Math.random) {
   const p = atGoalie(shot, placeAt);
   const n = () => (rng() + rng() + rng() - 1.5) / 1.5 * 2 * level.noise;
   const read = [p.x + n(), Math.max(0.02, p.y + n())];
-  const rel = read[0] - stance.x;
+  const rel = read[0] - stance.x - coast(stance, level.react);
   // Through traffic he picks the puck up late: the more the skater covers his sight line, the later.
   const hidden = placeAt(0).trafficZ === undefined ? 0 : 0.13 + 0.24 * clamp(1 - (Math.abs(stance.traffic || 0) - 0.15) / 0.45, 0, 1);
   const drop = read[1] < 0.45 * level.size, far = Math.abs(rel) / level.size, luck = rng();
-  const style = far > 0.32 && luck < 0.6 ? 'kick' : far > 0.12 && luck > 0.72 ? 'half' : 'butterfly';
+  const style = stance.down || stance.falling ? 'butterfly' : far > 0.32 && luck < 0.6 ? 'kick' : far > 0.12 && luck > 0.72 ? 'half' : 'butterfly';
   return {
     style, side: rel < 0 ? -1 : 1, level, stance, read, react: level.react + hidden,
     drop,
@@ -255,7 +271,8 @@ function withinReach(hand, pose, p) {
 export function poseAt(plan, stance, t, spread = 0) {
   const level = plan?.level;
   const dt = plan ? Math.max(0, t - (plan.react ?? level.react)) : 0;
-  const u = plan?.drop ? smooth(dt / level.drop) : 0;
+  const fell = clamp((stance.down || 0) + (stance.falling && plan ? t / level.drop : 0), 0, 1); // he may be down already, on a fake
+  const u = smooth(fell + (plan?.drop ? dt / level.drop : 0));
   const pose = {}, down = plan?.drop ? downPose(plan.style, plan.side) : BUTTERFLY, w = (stance.wide || 0) * (1 - u);
   for (const k in READY) pose[k] = mix2(READY[k], down[k], u);
   pose.downL = pose.downR = u; if (plan?.style === 'half' && plan.drop) pose[plan.side > 0 ? 'downL' : 'downR'] = u * 0.12;
@@ -267,7 +284,8 @@ export function poseAt(plan, stance, t, spread = 0) {
   pose.blocker[1] += stance.blockerY;
   let x = stance.x;
   if (plan) {
-    const push = Math.min(Math.abs(plan.shift), level.slide * dt * smooth(dt / 0.15));
+    x += coast(stance, t);
+    const push = Math.min(Math.abs(plan.shift), level.slide * (1 - 0.4 * fell) * dt * smooth(dt / 0.15));
     x += Math.sign(plan.shift) * push;
     if (plan.hand) {
       const from = pose[plan.hand], lean = clamp((plan.read[0] - x) / level.size * 0.16, -0.09, 0.09) * smooth(dt * level.hand / 0.6);
@@ -370,7 +388,7 @@ export function saveRate(venue, level, speed, spot, mode, n = 500, rng = Math.ra
     else { const p = spotPlace(venue, SPOTS[spot]); at = () => p; }
     // Aim at the net as it is drawn when the puck arrives.
     const p = at(venue.puckToTarp / v), [x, z] = toRoom(p, (rng() * 2 - 1) * 0.86, 0), y = 0.02 + rng() * 1.14, u = p.puckZ / (p.puckZ - z);
-    const stance = setStance(level, rng), shot = makeShot(at(0), p.puckX + (x - p.puckX) * u, p.viewY + (y - p.viewY) * u, v);
+    const stance = setStance(level, rng, !mode && SPOTS[spot].down), shot = makeShot(at(0), p.puckX + (x - p.puckX) * u, p.viewY + (y - p.viewY) * u, v);
     const { result } = resolveShot(shot, planSave(level, stance, at, shot, rng), stance, at);
     saves += result === 'save'; on += result === 'save' || result === 'goal';
   }

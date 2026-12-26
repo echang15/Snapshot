@@ -24,7 +24,7 @@ Press `Esc` for the menu, or move the mouse to the top edge for the things you c
 | Play | `1` free shoot, `2` 60 seconds, `3` shootout, `4` rush, `7` match |
 | Practice | `5` targets, `6` quick release, `8` weekly plan, `H` my shots |
 | Player | `W` who's shooting, `N` next player, `P` players and records, `V` avatar, `S`/`A` next/previous shooting spot, `G` difficulty |
-| Settings | `L` line up the picture, `M` mute, `-`/`+` volume, `B` picture, `F` full screen, `C` cameras and setup, `E` export every shot as CSV, `R` clear this session's stats |
+| Settings | `L` line up the picture, `M` mute, `-`/`+` volume, `K` announcer, `B` picture, `F` full screen, `C` cameras and setup, `E` export every shot as CSV, `R` clear this session's stats |
 
 `Space` gets on with it: starts a rush early, skips a replay or plays again.
 
@@ -35,6 +35,7 @@ You always shoot from the same pad. The picture turns and moves so the net is wh
 | Spot (`S`) | Distance to the net | |
 |---|---|---|
 | Front of net, slot, high slot | 18, 25, 35 ft | Straight on |
+| Front, butterfly | 18 ft | The goalie waits on his knees: the ice is shut, the top is open. For practising high shots |
 | Left and right circle | 30 ft | From the faceoff dot; the goalie comes across to face you |
 | Left and right point | 65 ft | A teammate screens the goalie, who sees the puck late. Hit the teammate and the shot is blocked |
 
@@ -57,6 +58,16 @@ Shots during a replay aren't counted.
   your stick the more points, if it is on net, plus 50 for a goal. Shooting before 0.1 s counts as too soon and after 4 s as too slow. The time is
   worked out from the shot's speed, so with real pucks it is only as good as the calibration and `display_lag_ms`.
 
+## Stickhandling and dekes
+
+With a **stick camera** looking down at the shooting pad, the goalie plays the puck on your stick before you shoot. He shifts with it from side to side,
+backs in as it comes closer and comes out as you pull it back. A quick move across (about 8 inches or more) can make him throw himself that way, and shoving the puck at
+the net and holding it up can make him drop. How often he bites depends on the difficulty's **Patience**, how soon and how well he recovers on Reactions and Quickness.
+Every move he has just seen through makes the next one less likely to work, so one good fake beats constant dangling. If he was fooled, the goal says so.
+Shots are also measured from where the puck really left your stick.
+
+Without the camera, try it with the mouse: hold `Shift` and move to stickhandle (the small pad shows the puck), let go of `Shift`, then aim and shoot.
+
 ## Matches
 
 Press `7`, pick a game, and tap the players in shooting order. Everyone faces the goalie at their own difficulty.
@@ -68,6 +79,16 @@ Press `7`, pick a game, and tap the players in shooting order. Everyone faces th
 When two people play, the match opens with an introduction: the lights go down, each player skates out with their career numbers (the better one
 in gold), and they face off over their record against each other. `Space`, the clicker or a click skips it, and a rematch only shows the face-off.
 Press `V` to choose your number, face, skin tone and visor. Records between two players count from this version on, and mouse matches are kept apart from real ones.
+
+## Announcer
+
+An arena announcer introduces the players and reads out the score after each round, and the winner. He also welcomes whoever picks themselves at the start,
+and reads the final score of the games you play alone. `K` changes his voice or turns him off. Install the voice once:
+
+    python -m snapshot voice
+
+It downloads about 350 MB and takes about 550 MB in `data/voice/`. It is a computer voice (Kokoro) that runs on this computer, so names are never sent anywhere. Without it, the browser's
+plainer built-in voice is used. If he says a name wrong, spell it as it sounds in `data/voice/names.json`, such as `{"Nguyen": "Win"}`, and reload the page.
 
 ## Practice plan
 
@@ -98,6 +119,7 @@ Press `G`. Pick a preset (Beginner, Kids, Youth, High school, College, Pro) or m
 | Quickness | How fast his hands, legs and feet are |
 | Positioning | How well he covers the angle, reads the shot and follows you across |
 | Your skating speed | How fast you come in, in shootout and rush |
+| Patience | How rarely he falls for dekes and fake shots. Only matters with the stick camera, or `Shift` and the mouse |
 
 The panel estimates how many shots he will stop at your usual speed. Each player keeps their own difficulty, and it changes
 by itself when you switch players. For a young player start with Beginner: a slow shot gives any goalie much more time,
@@ -135,6 +157,7 @@ Everything is stored on this computer in `data/snapshot.db`; copy that file to b
 **Camera: one mono global-shutter USB camera, 120 fps, without an IR-cut filter** (an OV9281 module, such as the
 Waveshare OV9281 USB Camera (A)), with a 50-70 degree low-distortion lens and an **850 nm IR-pass filter** on it, plus one or two **850 nm IR floodlights**.
 A second identical camera at the side is optional. It sees much more of the flight, so its speed should be more dependable.
+A third, also identical, is the **stick camera**: see [Stickhandling and dekes](#stickhandling-and-dekes). It needs a light-coloured pad, so the black puck stands out.
 The HD70 is a DLP projector that flashes its colours one after another, which would flicker in fast cameras.
 Working in infrared avoids that and hides the moving picture from the tracker, while the puck should still show
 up black. Check that before anything else.
@@ -143,6 +166,7 @@ up black. Check that before anything else.
 |---|---|
 | Tarp camera | Near the ceiling, about 4 ft to one side and 11 ft from the tarp, seeing the whole projected image and 1-2 ft of floor in front of it. Never directly in line with the shot, or it can't judge speed |
 | Side camera (optional) | Level with the middle of the flight path, about 11 ft to the side and 3 ft up, seeing 3 to 12 ft from the tarp |
+| Stick camera (optional) | About 8-9 ft up, a little behind and to the side of the shooter, looking down so it sees the whole pad and neither you nor your stick hides the puck. Out of the reach of a raised stick |
 | IR floods | Next to the cameras, so the puck's shadow falls behind it |
 | Projector | Out of the puck's path, high enough that you don't block it |
 
@@ -177,6 +201,8 @@ The same steps by hand:
    With the filter on, tape the four image corners and use `calibrate tarp --click` instead.
 5. **Side camera, if you have one:** set `enabled` to `true` and its `index`, run `python -m snapshot lens side`, then mark the four `side_marks_ft` points directly above the shooting line (3 and 11 ft from the
    tarp, on the floor and 4 ft up; two upright sticks work). Run `python -m snapshot calibrate side` and click them.
+   **Stick camera, if you have one:** set `enabled` to `true` and its `index`, measure the pad into `pad_ft` (`far` and `near`: its edges' distance from the tarp; `centre`: how far
+   right of the picture's middle it lies), then run `python -m snapshot lens stick` and `python -m snapshot calibrate stick`, and click the pad's four corners. Tape the pad down: if it moves, calibrate again.
 6. `python -m snapshot play`
 7. `display_lag_ms` is the delay from the computer to the tarp, used only in shootout and rush to work out what you were looking
    at when you shot. 60 is a guess. To measure it, film the laptop screen and the tarp together in slow motion.
@@ -221,11 +247,13 @@ press **set it from this picture** (also with the filter off). The fit is kept i
 | Path | Purpose |
 |---|---|
 | `game/sim.js` | Physics, goalie, scoring |
+| `game/guard.js` | How the goalie follows the puck on your stick, and when he falls for a deke |
 | `game/goalie.js`, `rig.js`, `assets/` | The goalie: animation, skeleton, models |
 | `game/main.js` | Game loop and stats |
 | `game/rink.js` | Arena: stands, net and lights |
 | `game/boards.js`, `ice.js`, `crowd.js` | Boards and glass; ice and its reflections; fans. Edit `SPONSORS` in `boards.js` to change the boards; sponsors' pictures are in `game/assets/sponsors/` |
 | `game/match.js`, `plans.js` | Rules of the matches; the weekly practice plan |
+| `game/calls.js`, `announcer.js`, `snapshot/voice.py`, `speak.py` | The announcer: what he says, when, and his voice |
 | `game/clicker.js` | Presentation clicker |
 | `game/setup.html`, `setup.js`, `snapshot/bench.py` | The setup screen, and the server's side of it |
 | `game/moves.js` | The goalie's reactions and habits, which never affect scoring |

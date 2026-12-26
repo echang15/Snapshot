@@ -33,7 +33,7 @@ class FakeCameras:
             raise SystemExit(f"Camera {spec['index']} did not open.")
         self.open_now += 1
         self.exposures.append(spec.get("exposure"))
-        return _Capture(self)
+        return _Capture(self, next((k for k, s in self.cfg["cameras"].items() if s["index"] == spec["index"]), "tarp"))
 
     def find(self, limit=8):
         return [(0, cv2.cvtColor(self.pattern, cv2.COLOR_GRAY2BGR)), (2, np.full((480, 640, 3), 80, np.uint8))]
@@ -51,14 +51,16 @@ class FakeCameras:
 
 
 class _Capture:
-    def __init__(self, cams):
-        self.cams, self.n, self.next = cams, 0, time.perf_counter()
+    def __init__(self, cams, name):
+        self.name, self.cams, self.n, self.next = name, cams, 0, time.perf_counter()
 
     def read(self):
         c = self.cams
         self.next = max(self.next + 1 / c.fps, time.perf_counter() - 0.05)
         time.sleep(max(0, self.next - time.perf_counter()))
         self.n += 1
+        if self.name != "tarp":
+            return True, c.world.frame(self.name, time.perf_counter(), c.shot)
         if c.scene == "pattern":
             return True, c.pattern
         if c.scene == "projected":

@@ -1,6 +1,7 @@
 // The introduction to a two-player match: the lights go down, each player skates in, then they face off. Also the
 // place where you try on an avatar. Both borrow the arena, with the net and the goalie out of the way.
 import * as THREE from 'three';
+import { introduction } from './calls.js';
 import { career, rivalry, lookOf } from './profile.js';
 
 const Z = 11; // where they stand: open ice, well out from the goal line
@@ -31,11 +32,13 @@ export class Fitting extends Show {
 
 export class Intro extends Show {
   /** people: the two players' records, in shooting order. games: promise of their past matches, or of null. brief: only the face-off, for a rematch. */
-  constructor(set, { people, label, games, box, play, effects, brief }) {
-    super(set); Object.assign(this, { people, label, box, play, effects, scene: null, beat: -1, games: undefined });
+  constructor(set, { people, label, games, box, play, effects, brief, game, voice }) {
+    super(set); Object.assign(this, { people, label, box, play, effects, scene: null, beat: -1, clock: 0, held: 0, voice, games: undefined });
     this.looks = people.map(lookOf); this.looks.forEach((l, i) => this.add(l, i ? 'black' : 'green'));
     this.t = brief ? TITLE + 2 * EACH : 0; this.length = TITLE + 2 * EACH + FACEOFF;
-    games.then((g) => { this.games = g; if (this.scene === 'faceoff') this.record(); });
+    const words = (g) => introduction(people, this.looks, game, g); this.words = words(null);
+    if (!brief) voice.prepare(this.words.title, ...this.words.stars.flat());
+    games.then((g) => { this.games = g; this.words = words(g); voice.prepare(this.words.faceoff); if (this.scene === 'faceoff') this.record(); });
     for (const p of people) if (p.picture) new Image().src = p.picture; // so they are ready in time
     box.replaceChildren(); box.hidden = false;
   }
@@ -43,8 +46,16 @@ export class Intro extends Show {
   get done() { return this.t >= this.length; }
   end() { super.end(); this.box.hidden = true; this.box.replaceChildren(); }
 
+  /** Scenes wait for the announcer to finish, though not forever. */
+  advance(dt) {
+    const ends = [TITLE, TITLE + EACH, TITLE + 2 * EACH, this.length], end = ends.find((e) => this.t < e), to = this.t + dt;
+    if (to >= end && this.voice.busy() && this.held < 7) { this.held += dt; this.t = end - 1e-4; return; }
+    if (to >= end) this.held = 0;
+    this.t = to;
+  }
+
   frame(dt) {
-    this.t += dt; const beat = Math.floor(this.t / BEAT);
+    this.advance(dt); this.clock += dt; const beat = Math.floor(this.clock / BEAT);
     if (beat !== this.beat) { this.beat = beat; if (this.t < this.length - 1) this.play('drum', { gain: beat % 2 ? 0.45 : 0.8 }); }
     const t = this.t - TITLE;
     if (t < 0) return this.title(this.t);
@@ -57,7 +68,7 @@ export class Intro extends Show {
   show(...parts) { this.box.replaceChildren(...parts); }
 
   title(t) {
-    if (this.enter('title')) { this.light('title'); this.play('boom'); const d = el('div', undefined, 'title'); d.append(el('b', 'Head to head'), el('span', this.label)); this.show(d); }
+    if (this.enter('title')) { this.light('title'); this.play('boom'); this.voice.say(this.words.title); const d = el('div', undefined, 'title'); d.append(el('b', 'Head to head'), el('span', this.label)); this.show(d); }
     this.figures.forEach((f, i) => { f.visible = true; f.position.set(i ? 0.62 : -0.62, 0, Z); f.rotation.y = i ? -0.25 : 0.25; });
     this.look([0, 0.45, 6.4 - t * 0.35], [0, 0.95], 27);
   }
@@ -66,7 +77,7 @@ export class Intro extends Show {
     const f = this.figures[i], s = i ? 1 : -1; // he stands on this side of the picture, with his numbers on the other
     this.figures[1 - i].visible = false; f.visible = true; f.rotation.y = -s * 0.16; f.position.set(0, 0, Z);
     if (t < SKATES) { // skates in and stops hard
-      if (this.enter('skates' + i)) { this.light('star'); this.play('boom'); this.play('stride'); this.play('stride', { delay: 0.35 }); this.show(this.name(i, 'big')); this.stopped = false; }
+      if (this.enter('skates' + i)) { this.light('star'); this.play('boom'); this.play('stride'); this.play('stride', { delay: 0.35 }); this.voice.say(...this.words.stars[i]); this.show(this.name(i, 'big')); this.stopped = false; }
       const u = ease(t / (SKATES * 0.8)); f.position.z = Z - 4.2 * (1 - u);
       if (!this.stopped && t > SKATES * 0.55) { this.stopped = true; this.play('stop'); for (const e of [-1, 1]) this.effects.spray([e * 0.3, 0.02, Z + 0.15], [s * -1.2, 1.3, 1.9], 110, 1.2, 0.2); }
       this.look([-s * 0.75, 0.22, 2.6], [-s * 0.15, 0.80], 46);
@@ -84,7 +95,7 @@ export class Intro extends Show {
   faceoff(t) {
     if (this.enter('faceoff')) {
       this.light('star'); this.play('boom'); this.play('horn', { gain: 0.6 }); this.play('cheer'); this.set.rink.cheer();
-      const d = el('div', undefined, 'faceoff'); d.append(this.name(0, 'l'), this.middle = el('div', undefined, 'record'), this.name(1, 'r')); this.show(el('div', 'VS', 'vs'), d); this.record();
+      const d = el('div', undefined, 'faceoff'); d.append(this.name(0, 'l'), this.middle = el('div', undefined, 'record'), this.name(1, 'r')); this.show(el('div', 'VS', 'vs'), d); this.record(); this.voice.say(this.words.faceoff);
     }
     const u = ease(t / 0.9);
     this.figures.forEach((f, i) => { const s = i ? 1 : -1; f.visible = true; f.position.set(s * (2.6 - 1.55 * u), 0, Z); f.rotation.y = -s * 0.5; });
