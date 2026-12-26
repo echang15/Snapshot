@@ -64,7 +64,7 @@ function buildStands() {
 }
 
 // Retired numbers, hung from the roof over the stands behind the net: [number, name], left to right.
-const RETIRED = [[7, 'DAKIN'], [11, 'CHANG']];
+const RETIRED = [[7, 'DAKIN'], [11, 'CHANG'], [41, 'MERRITT']];
 const BANNER = { w: 1.3, h: 2.6, bottom: 4.4, out: 6.5, gap: 4.8 }; // metres. out: behind the end boards. gap: between their middles
 
 /** A banner: crest, number and name on green, edged in gold and white, cut to a point at the bottom. */
