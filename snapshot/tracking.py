@@ -40,16 +40,26 @@ class FrameClock:
 class PuckDetector:
     """Dark blobs that were not there a moment ago, in calibrated plane coordinates."""
 
-    def __init__(self, calibration, cfg):
+    def __init__(self, calibration, cfg, roi=None):
         self.to_plane = PlaneMap(calibration)
         self.threshold = cfg["threshold"]
         self.areas = cfg["min_area_px"], cfg["max_area_px"]
+        self.roi = tuple(int(v) for v in roi) if roi else None
         self.background = None
         self.n = 0
         self.last_area = 0
         self.last_ignored = None
 
     def __call__(self, gray):
+        ox, oy = 0, 0
+        if self.roi is not None:
+            rx, ry, rw, rh = self.roi
+            ox, oy = max(0, rx), max(0, ry)
+            x1, y1 = min(gray.shape[1], ox + rw), min(gray.shape[0], oy + rh)
+            if x1 > ox and y1 > oy:
+                gray = gray[oy:y1, ox:x1]
+            else:
+                ox, oy = 0, 0
         if self.background is None or self.background.shape != gray.shape:
             self.background = gray.astype(np.float32)
             self.bg8 = gray.copy()
@@ -74,7 +84,8 @@ class PuckDetector:
             self.last_ignored = f"lighting change ({len(keep)} blobs)"
             return []
         self.last_area = max(int(stats[i, cv2.CC_STAT_AREA]) for i in keep)
-        return [tuple(map(float, p)) for p in self.to_plane(centers[keep])]
+        pts = centers[keep] + (ox, oy) if (ox or oy) else centers[keep]
+        return [tuple(map(float, p)) for p in self.to_plane(pts)]
 
 
 def line_fit(t, p):
@@ -205,8 +216,8 @@ class Track:
 
 
 class SideTracker:
-    def __init__(self, calibration, venue, cfg):
-        self.detect = PuckDetector(calibration, cfg)
+    def __init__(self, calibration, venue, cfg, roi=None):
+        self.detect = PuckDetector(calibration, cfg, roi=roi)
         self.venue = venue
         self.far = venue["puck_to_tarp"] - cfg["stick_zone_ft"] * FT  # ignore the stick's swing
         self.vmin, self.vmax = cfg["min_speed_mph"] * MPH, cfg["max_speed_mph"] * MPH
@@ -258,8 +269,8 @@ class TarpTracker:
 
     LOCKOUT = 0.8
 
-    def __init__(self, calibration, venue, cfg):
-        self.detect = PuckDetector(calibration, cfg)
+    def __init__(self, calibration, venue, cfg, roi=None):
+        self.detect = PuckDetector(calibration, cfg, roi=roi)
         self.venue, self.eye = venue, self.detect.to_plane.camera_position()
         self.vmin, self.vmax = cfg["min_speed_mph"] * MPH, cfg["max_speed_mph"] * MPH
         w = venue["image_width"] / 2 + 0.6
@@ -361,7 +372,7 @@ class StickTracker:
     REPORT = 1 / 70  # s between reports, at least
     LOST = 0.12  # s without a sighting before the puck counts as gone
 
-    def __init__(self, calibration, venue, cfg):
+    def __init__(self, calibration, venue, cfg, roi=None):
         pad, c = venue["pad"], self.CELL
         self.x0, self.z0 = pad["centre"] - pad["width"] / 2, pad["far"]
         w, h = round(pad["width"] / c), round((pad["near"] - pad["far"]) / c)
@@ -498,7 +509,7 @@ class ShotPipeline:
 
     def __init__(self, cfg, venue, calibration):
         kinds = {"side": SideTracker, "tarp": TarpTracker, "stick": StickTracker}
-        self.trackers = {k: kinds[k](entry, venue, cfg["tracking"]) for k, entry in calibration.items()}
+        self.trackers = {k: kinds[k](entry, venue, cfg["tracking"], roi=cfg["cameras"][k].get("roi")) for k, entry in calibration.items()}
         self.fuser = ShotFuser(venue, "side" in self.trackers)
         if "stick" in self.trackers:
             self.trackers["tarp"].start_of = self.trackers["stick"].start_of

@@ -96,7 +96,7 @@ void main() {
 
 export class Broadcast {
   constructor(renderer, scene, camera) {
-    Object.assign(this, { renderer, scene, camera, goal: 0, exposure: 1, look: new THREE.Vector3(1, 1, 0), on: { blur: true, occlusion: true, glow: true } }); // on: which effects are drawn
+    Object.assign(this, { renderer, scene, camera, goal: 0, exposure: 1, look: new THREE.Vector3(1, 1, 0), direct: false, on: { blur: true, occlusion: true, glow: true } }); // on: which effects are drawn
     renderer.toneMapping = THREE.NoToneMapping; // done in GRADE
     const target = (samples, depth) => { const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples }); if (depth) t.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType); return t; };
     this.arena = target(4, true); this.soft = target(0); this.play = target(4, true); this.occlusion = target(0); this.smoothed = target(0);
@@ -121,6 +121,13 @@ export class Broadcast {
     this.lens.uniforms.radius.value = h * 0.019;
   }
 
+  /** Skips offscreen HDR targets and post-processing, drawing straight to the screen in one pass. */
+  setDirect(on) {
+    this.direct = on;
+    this.renderer.toneMapping = on ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = this.exposure;
+  }
+
   /** Turns the edge smoothing (multisampling) of the two scene pictures on or off. */
   setSmoothing(on) { for (const t of [this.arena, this.play]) if (t.samples !== (on ? 4 : 0)) { t.dispose(); t.samples = on ? 4 : 0; } }
 
@@ -128,13 +135,23 @@ export class Broadcast {
   fill(target, color) { const r = this.renderer, was = r.getClearColor(new THREE.Color()), a = r.getClearAlpha(); r.setClearColor(color, 1); r.setRenderTarget(target); r.clear(true, false, false); r.setClearColor(was, a); }
 
   /** Each is a percentage, from the picture settings. */
-  setPicture({ brightness, contrast, colour, shadows }) { this.exposure = (brightness / 100) ** 1.6; this.look.set(contrast / 100, colour / 100, shadows / 100); }
+  setPicture({ brightness, contrast, colour, shadows }) {
+    this.exposure = (brightness / 100) ** 1.6;
+    this.look.set(contrast / 100, colour / 100, shadows / 100);
+    if (this.direct) this.renderer.toneMappingExposure = this.exposure;
+  }
 
   draw(material, target) { this.quad.material = material; this.renderer.setRenderTarget(target); this.renderer.render(this.flat, this.flatCamera); }
 
   /** focus: metres from the eye to the net. */
   render(time, focus) {
     const { renderer: r, scene, camera } = this;
+    if (this.direct) {
+      camera.layers.set(0); camera.layers.enable(ARENA); camera.layers.enable(FANS);
+      r.shadowMap.autoUpdate = true; r.setRenderTarget(null); r.render(scene, camera);
+      camera.layers.set(0);
+      return;
+    }
     for (const p of [this.lens, this.shade, this.smooth]) p.uniforms.unproject.value.copy(camera.projectionMatrixInverse);
     this.shade.uniforms.project.value.copy(camera.projectionMatrix);
 

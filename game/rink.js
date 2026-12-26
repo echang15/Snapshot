@@ -188,6 +188,12 @@ export function buildRink(scene, renderer) {
     },
     /** Effects that can be switched off on a slow computer. Changing shadows rebuilds the shaders, so the picture stops for a moment. */
     setShadows(on) { key.castShadow = on; },
+    setShadowSize(size) {
+      if (key.shadow.mapSize.x === size) return;
+      key.shadow.mapSize.set(size, size);
+      key.shadow.map?.dispose();
+      key.shadow.map = null;
+    },
     setReflection(on) { mirror.visible = on; REFLECT.value = on ? 1 : 0; },
     setCrowd(on) { for (const o of stands.crowd) o.visible = on; },
     hitNet(p) { net.ripple.hit.value.copy(p); net.ripple.since.value = 0; },
