@@ -63,6 +63,8 @@ function cuts() {
   const t = new THREE.DataTexture(out, S, S); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 16; t.needsUpdate = true; return t;
 }
 
+export const REFLECT = { value: 1 }; // 0 when the reflection is switched off
+
 export function buildIce() {
   const outline = boardLine(0.01), shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, -z)));
   const geo = new THREE.ShapeGeometry(shape), p = geo.attributes.position, uv = geo.attributes.uv;
@@ -77,10 +79,10 @@ export function buildIce() {
 
   const mat = new THREE.MeshStandardMaterial({ map: lines(), color: 0xc3ced8, roughness: 0.3 });
   mat.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { seen: { value: seen }, seenAt: mirror.material.uniforms.textureMatrix, cuts: { value: cuts() }, wear: { value: wear() }, mid: { value: BACK + L / 2 }, house: HOUSE });
+    Object.assign(s.uniforms, { seen: { value: seen }, seenAt: mirror.material.uniforms.textureMatrix, cuts: { value: cuts() }, wear: { value: wear() }, mid: { value: BACK + L / 2 }, house: HOUSE, mirrorOn: REFLECT });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform mat4 seenAt; uniform float mid; varying vec4 vSeen; varying vec2 vM;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvM = position.xy; vSeen = seenAt * vec4(position.x, position.y + mid, 0.0, 1.0);');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D seen, cuts, wear; uniform float house; varying vec4 vSeen; varying vec2 vM; float gWorn; vec2 gTilt;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D seen, cuts, wear; uniform float house, mirrorOn; varying vec4 vSeen; varying vec2 vM; float gWorn; vec2 gTilt;')
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec4 c1 = texture2D(cuts, vM / 2.6), c2 = texture2D(cuts, mat2(0.8, 0.6, -0.6, 0.8) * vM / 4.3 + 0.37);
         float worn = texture2D(wear, vMapUv).r;
@@ -93,7 +95,7 @@ export function buildIce() {
         vec2 at = vSeen.xy / vSeen.w + gTilt * vec2(0.03, 0.05), sp = vec2(0.0035, 0.011) * (0.35 + 1.3 * gWorn); vec3 r = vec3(0.0);
         float a = 6.2832 * fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));
         for (int i = 0; i < 14; i++) { a += 2.39996; r += min(textureLod(seen, at + vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / 14.0) * sp, 1.0 + gWorn).rgb, 6.0); }
-        float k = mix(0.10, 0.85, graze) * (1.0 - 0.5 * gWorn);
+        float k = mix(0.10, 0.85, graze) * (1.0 - 0.5 * gWorn) * mirrorOn;
         gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - 0.9 * k) + r / 14.0 * k * sqrt(house);`);
   };
   const ice = new THREE.Mesh(geo, mat); ice.rotation.x = -Math.PI / 2; ice.receiveShadow = true;

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { NET } from './sim.js';
 import { ARENA, HOUSE } from './post.js';
 import { HALF, BACK, CORNER, ADS, paint, wall, along, tiled, LETTERS, boardTexture, glassTexture } from './boards.js';
-import { buildIce } from './ice.js';
+import { buildIce, REFLECT } from './ice.js';
 import { buildCrowd } from './crowd.js';
 
 /** Keeps a loose puck inside the boards. p and v are in rink coordinates. */
@@ -58,7 +58,7 @@ function buildStands() {
   group.add(ribbon, wall(o, y + 0.85, o + 0.05, y + 14, 1, basic(0x05070c)), wall(o, y - 1.2, o, y, 1, basic(0x07090f)));
   const near = ([x, , z]) => Math.hypot(x, (z - BACK) * 1.6); seats.sort((a, b) => near(a) - near(b)); // the seats you see behind the net
   const crowd = buildCrowd(seats, 330); group.add(...crowd.objects);
-  return { group, uniforms: crowd.uniforms, update(time, excite) {
+  return { group, crowd: crowd.objects, uniforms: crowd.uniforms, update(time, excite) {
     const m = ribbon.material; m.map = excite > 0.15 ? loud : calm; m.map.offset.x = excite > 0.15 ? 0 : time * 0.03; m.color.setScalar(excite > 0.15 ? 1.2 + 1.6 * (Math.sin(time * 18) > 0) : 1.5);
   } };
 }
@@ -119,7 +119,7 @@ export function buildRink(scene, renderer) {
   scene.environmentIntensity = 0.62;
 
   const rink = new THREE.Group(); scene.add(rink); // origin: middle of the goal line
-  rink.add(...buildIce());
+  const [mirror, ice] = buildIce(); rink.add(mirror, ice);
   const net = buildNet(); rink.add(net.group);
 
   // Everything behind the play.
@@ -156,6 +156,10 @@ export function buildRink(scene, renderer) {
       const on = h || { key: 1, rim: 1, fill: 1, air: 1, arena: 1 }; HOUSE.value = on.arena; scene.environmentIntensity = 0.62 * on.air;
       [on.key, on.rim, on.rim, on.fill].forEach((v, i) => { const { l, power, z: from, to } = lights[i]; l.intensity = power * v; l.position.z = from + z; l.target.position.z = to + z; });
     },
+    /** Effects that can be switched off on a slow computer. Changing shadows rebuilds the shaders, so the picture stops for a moment. */
+    setShadows(on) { key.castShadow = on; },
+    setReflection(on) { mirror.visible = on; REFLECT.value = on ? 1 : 0; },
+    setCrowd(on) { for (const o of stands.crowd) o.visible = on; },
     hitNet(p) { net.ripple.hit.value.copy(p); net.ripple.since.value = 0; },
     cheer() { this.cheering = 4.2; },
     /** A near miss: some of them jump up. */

@@ -26,7 +26,7 @@ class Show {
   }
   add(look, sweater) { const f = this.set.wardrobe.dress(look, sweater); this.set.scene.add(f); this.figures.push(f); this.skaters.push(new Skater(f)); return f; }
   look(from, to, fov) { const c = this.set.camera; c.position.set(from[0], from[1], Z + from[2]); c.lookAt(to[0], to[1], Z + (to[2] || 0)); c.fov = fov; c.near = 0.1; c.far = 90; c.updateProjectionMatrix(); this.focus = Math.hypot(from[0], from[2]) + 0.5; const f = this.figures.find((o) => o.visible)?.position; this.set.stage.run(this.t, this.shine, f ? [f.x, 1.1, f.z] : [0, 0, Z]); }
-  light(name) { this.shine = LIGHTS[name].show; this.set.rink.setHouse(LIGHTS[name], Z); }
+  light(name) { this.shine = LIGHTS[name].show; this.set.rink.setHouse(this.set.stage.on ? LIGHTS[name] : null, Z); } // without the light show, the house lights stay up
   end() { this.set.stage.off(); for (const f of this.figures) f.userData.discard(); this.figures = []; this.skaters = []; this.set.goalie.group.visible = this.set.rink.net.group.visible = true; this.set.rink.setHouse(null); }
 }
 

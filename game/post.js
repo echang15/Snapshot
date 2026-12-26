@@ -96,7 +96,7 @@ void main() {
 
 export class Broadcast {
   constructor(renderer, scene, camera) {
-    Object.assign(this, { renderer, scene, camera, goal: 0, exposure: 1, look: new THREE.Vector3(1, 1, 0) });
+    Object.assign(this, { renderer, scene, camera, goal: 0, exposure: 1, look: new THREE.Vector3(1, 1, 0), on: { blur: true, occlusion: true, glow: true } }); // on: which effects are drawn
     renderer.toneMapping = THREE.NoToneMapping; // done in GRADE
     const target = (samples, depth) => { const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples }); if (depth) t.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType); return t; };
     this.arena = target(4, true); this.soft = target(0); this.play = target(4, true); this.occlusion = target(0); this.smoothed = target(0);
@@ -121,6 +121,12 @@ export class Broadcast {
     this.lens.uniforms.radius.value = h * 0.019;
   }
 
+  /** Turns the edge smoothing (multisampling) of the two scene pictures on or off. */
+  setSmoothing(on) { for (const t of [this.arena, this.play]) if (t.samples !== (on ? 4 : 0)) { t.dispose(); t.samples = on ? 4 : 0; } }
+
+  /** Fills a picture with one colour, for an effect that is switched off. */
+  fill(target, color) { const r = this.renderer, was = r.getClearColor(new THREE.Color()), a = r.getClearAlpha(); r.setClearColor(color, 1); r.setRenderTarget(target); r.clear(true, false, false); r.setClearColor(was, a); }
+
   /** Each is a percentage, from the picture settings. */
   setPicture({ brightness, contrast, colour, shadows }) { this.exposure = (brightness / 100) ** 1.6; this.look.set(contrast / 100, colour / 100, shadows / 100); }
 
@@ -133,22 +139,24 @@ export class Broadcast {
     this.shade.uniforms.project.value.copy(camera.projectionMatrix);
 
     camera.layers.set(ARENA); camera.layers.enable(FANS); r.shadowMap.autoUpdate = false;
-    r.setRenderTarget(this.arena); r.render(scene, camera);
-    this.lens.uniforms.focus.value = focus; this.draw(this.lens, this.soft);
+    if (this.on.blur) { r.setRenderTarget(this.arena); r.render(scene, camera); this.lens.uniforms.focus.value = focus; this.draw(this.lens, this.soft); }
+    else { r.setRenderTarget(this.soft); r.render(scene, camera); } // sharp: straight into the picture the background is laid from
 
     camera.layers.set(0); r.shadowMap.autoUpdate = true;
     this.draw(this.copy, this.play);
     r.autoClear = false; r.clearDepth(); r.render(scene, camera); r.autoClear = true;
 
-    this.draw(this.shade, this.occlusion); this.draw(this.smooth, this.smoothed);
-    let from = this.play;
-    for (const t of this.glow) {
-      const u = this.down.uniforms; u.map.value = from.texture; u.knee.value = from === this.play ? 0.95 : 0; u.px.value.set(1 / from.width, 1 / from.height);
-      this.draw(this.down, t); from = t;
-    }
-    r.autoClear = false;
-    for (let i = LEVELS - 1; i > 0; i--) { const t = this.glow[i]; this.up.uniforms.map.value = t.texture; this.up.uniforms.px.value.set(1 / t.width, 1 / t.height); this.draw(this.up, this.glow[i - 1]); }
-    r.autoClear = true;
+    if (this.on.occlusion) { this.draw(this.shade, this.occlusion); this.draw(this.smooth, this.smoothed); } else this.fill(this.smoothed, 0xffffff);
+    if (this.on.glow) {
+      let from = this.play;
+      for (const t of this.glow) {
+        const u = this.down.uniforms; u.map.value = from.texture; u.knee.value = from === this.play ? 0.95 : 0; u.px.value.set(1 / from.width, 1 / from.height);
+        this.draw(this.down, t); from = t;
+      }
+      r.autoClear = false;
+      for (let i = LEVELS - 1; i > 0; i--) { const t = this.glow[i]; this.up.uniforms.map.value = t.texture; this.up.uniforms.px.value.set(1 / t.width, 1 / t.height); this.draw(this.up, this.glow[i - 1]); }
+      r.autoClear = true;
+    } else this.fill(this.glow[0], 0x000000);
     this.grade.uniforms.time.value = time % 97; this.grade.uniforms.exposure.value = this.exposure; this.grade.uniforms.goal.value = this.goal;
     this.draw(this.grade, null);
   }

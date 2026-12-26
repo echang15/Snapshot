@@ -37,6 +37,8 @@ if (!Object.hasOwn(announcer.VOICES, settings.announcer)) settings.announcer = '
 announcer.setVoice(settings.announcer);
 const PICTURE = { brightness: 100, contrast: 100, colour: 100, shadows: 0 }; // the picture as designed, on a monitor
 settings.picture = { ...PICTURE, ...settings.picture };
+const EFFECTS = { shadows: 'Shadows', blur: 'Background blur', occlusion: 'Contact shadows', glow: 'Glow', reflection: 'Ice reflection', crowd: 'Crowd', show: 'Light show', smoothing: 'Smooth edges' }; // all on as designed
+settings.effects = { ...Object.fromEntries(Object.keys(EFFECTS).map((k) => [k, true])), ...settings.effects };
 const goalies = store('goalies') || {}; // each player's difficulty, by player id
 if (!SPOTS[settings.spot]) settings.spot = 'front';
 
@@ -59,7 +61,7 @@ const ring = new THREE.Group(); { // marks the target on the net, in front of ev
 }
 
 let fit = venue.screen, picture = null; // fit: how the picture is bent onto the tarp's marks. picture: its size, and where the mouse is on it
-let detail = 1, slow = 0; // on a computer that can't keep up, draw fewer pixels
+let detail = 1, slow = 0, fps = 0; // on a computer that can't keep up, draw fewer pixels. fps: how many frames a second we manage
 function resize() {
   const a = venue.imageWidth / venue.imageHeight, { w, h } = picture = lay($('stage'), a, fit);
   $('stage').style.setProperty('--u', w / 100 + 'px');
@@ -470,8 +472,20 @@ for (const [k, name, min, max, step] of PICTURE_DIALS) {
   row.append(label, slider, document.createElement('output')); $('looks').append(row);
 }
 $('standard').addEventListener('click', () => setPicture(PICTURE));
+
+// Effects that cost the most to draw, for a computer that can't keep up. Switching one off starts again at full resolution.
+function applyEffects() {
+  const on = settings.effects; Object.assign(tv.on, { blur: on.blur, occlusion: on.occlusion, glow: on.glow }); tv.setSmoothing(on.smoothing);
+  rink.setShadows(on.shadows); rink.setReflection(on.reflection); rink.setCrowd(on.crowd); theatre.stage.on = on.show;
+  for (const b of $('fx').children) b.setAttribute('aria-pressed', String(on[b.dataset.k]));
+}
+const setEffects = (to) => { Object.assign(settings.effects, to); store('settings', settings); applyEffects(); detail = 1; slow = 0; resize(); };
+for (const [k, name] of Object.entries(EFFECTS)) { const b = document.createElement('button'); b.textContent = name; b.dataset.k = k; b.addEventListener('click', () => setEffects({ [k]: !settings.effects[k] })); $('fx').append(b); }
+const allEffects = (v) => setEffects(Object.fromEntries(Object.keys(EFFECTS).map((k) => [k, v])));
+$('fxall').addEventListener('click', () => allEffects(true)); $('fxnone').addEventListener('click', () => allEffects(false));
+setInterval(() => { if (!$('picture').hidden) $('fps').textContent = `${Math.round(fps)} frames a second, at ${Math.round(detail * 100)}% detail`; }, 250);
 $('projector').addEventListener('click', () => setPicture({ brightness: 130, contrast: 105, colour: 115, shadows: 30 }));
-drawPicture();
+drawPicture(); applyEffects();
 
 // ---- Panels
 let callTimer;
@@ -695,6 +709,7 @@ renderer.setAnimationLoop((now) => {
   const took = now - last, dt = Math.min(0.05, took / 1000); last = now;
   if (took < 250) slow = Math.max(0, slow + (took > 24 ? 1 : -1)); // longer gaps are a hidden tab, not slow drawing
   if (slow > 90 && detail > 0.55) { detail *= 0.8; slow = 0; resize(); }
+  if (took < 250) fps += (1000 / took - fps) * 0.05;
   if (show) {
     show.frame(dt); if (show.done) leaveIntro();
     setTension(0.6); tv.goal = 0; effects.update(dt, renderer.domElement.height, null); rink.update(now / 1000, dt); tv.render(now / 1000, show.focus); return;

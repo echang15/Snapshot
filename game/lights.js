@@ -37,6 +37,10 @@ export class ShowLights {
     this.flashes.frustumCulled = false; this.flashes.layers.set(ARENA); this.group.add(this.flashes); this.off();
   }
 
+  /** Switched off, the lamps leave the scene altogether: even dark, every lit surface pays for them. */
+  get on() { return this.group.visible; }
+  set on(v) { this.group.visible = v; }
+
   /** t: the time in the show. level: 0 to 1. follow: [x, y, z] of whoever the white lamps should find. */
   run(t, level, [fx, fy, fz]) {
     const beat = 0.78 + 0.22 * Math.exp(-((t % BEAT) / BEAT) * 3);

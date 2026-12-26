@@ -136,6 +136,9 @@ guests see this session. A part of the net is only judged after 5 shots on it.
 Press `B` to set brightness, contrast, colour and shadow detail at the tarp, with the room lit as it will be. It is saved on this computer.
 **Projector** is a brighter starting point, not measured on a real projector.
 
+If the picture stutters, switch effects off under **Effects** in the same panel: shadows, background blur, contact shadows, glow, ice reflection, crowd, the intro's light show,
+and smooth edges. The panel shows the frame rate as you go; smooth edges, background blur and the light show cost the most. The choice is saved on this computer.
+
 ## Players and records
 
 When you start Snapshot it asks who's shooting: pick someone from the team's roster, or create a player of your own. `W` brings that screen back.
