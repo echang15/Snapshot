@@ -58,7 +58,7 @@ function buildStands() {
   group.add(ribbon, wall(o, y + 0.85, o + 0.05, y + 14, 1, basic(0x05070c)), wall(o, y - 1.2, o, y, 1, basic(0x07090f)));
   const near = ([x, , z]) => Math.hypot(x, (z - BACK) * 1.6); seats.sort((a, b) => near(a) - near(b)); // the seats you see behind the net
   const crowd = buildCrowd(seats, 330); group.add(...crowd.objects);
-  return { group, crowd: crowd.objects, uniforms: crowd.uniforms, update(time, excite) {
+  return { group, crowd, uniforms: crowd.uniforms, update(time, excite) {
     const m = ribbon.material; m.map = excite > 0.15 ? loud : calm; m.map.offset.x = excite > 0.15 ? 0 : time * 0.03; m.color.setScalar(excite > 0.15 ? 1.2 + 1.6 * (Math.sin(time * 18) > 0) : 1.5);
   } };
 }
@@ -194,8 +194,9 @@ export function buildRink(scene, renderer) {
       key.shadow.map?.dispose();
       key.shadow.map = null;
     },
-    setReflection(on) { mirror.visible = on; REFLECT.value = on ? 1 : 0; },
-    setCrowd(on) { for (const o of stands.crowd) o.visible = on; },
+    /** light: drawn with a quarter of the pixels. */
+    setReflection(on, light = false) { mirror.visible = on; REFLECT.value = on ? 1 : 0; const t = mirror.getRenderTarget(), w = light ? 640 : 1280; if (t.width !== w) t.setSize(w, w * 9 / 16); },
+    setCrowd(on, light = false) { stands.crowd.show(on, light); },
     hitNet(p) { net.ripple.hit.value.copy(p); net.ripple.since.value = 0; },
     cheer() { this.cheering = 4.2; },
     /** A near miss: some of them jump up. */

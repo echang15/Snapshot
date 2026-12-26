@@ -25,6 +25,7 @@ import { ShowLights } from './lights.js';
 import { lookOf, FACES, SKINS, VISORS } from './profile.js';
 import { makePlan, progress, PLAN_SHOTS } from './plans.js';
 import { arrows, command, steer, steerGroups } from './clicker.js';
+import { Pace } from './pace.js';
 import { FreeSkate } from './skate.js';
 import { iceMap } from './icemap.js';
 import { MODES, roundOf, sessionOf, careerOf, matchOf, controlOf, leaderboardOf } from './onair.js';
@@ -55,7 +56,8 @@ const PICTURE = { brightness: 100, contrast: 100, colour: 100, shadows: 0 }; // 
 settings.picture = { ...PICTURE, ...settings.picture };
 const EFFECTS = { post: 'Post-processing', shadows: 'Shadows', blur: 'Background blur', occlusion: 'Contact shadows', glow: 'Glow', reflection: 'Ice reflection', crowd: 'Crowd', show: 'Light show', smoothing: 'Smooth edges' }; // all on as designed
 settings.effects = { ...Object.fromEntries(Object.keys(EFFECTS).map((k) => [k, true])), ...settings.effects };
-const GRAPHICS = { shadowSize: 4096, capDpr: false, minDetail: 0.55 };
+const GRAPHICS = { shadowSize: 4096, capDpr: false, minDetail: 0.55, maxLines: 0, lightCrowd: false, lightIce: false }; // maxLines: the most lines of pixels to draw, 0 for no limit
+const BALANCED = { ...GRAPHICS, shadowSize: 2048, maxLines: 1080, lightCrowd: true, lightIce: true }; // for a laptop, with all the effects but the blur
 settings.graphics = { ...GRAPHICS, ...settings.graphics };
 const goalies = store('goalies') || {}; // each player's difficulty, by player id
 if (!SPOTS[settings.spot]) settings.spot = 'front';
@@ -82,12 +84,12 @@ const ring = new THREE.Group(); { // marks the target on the net, in front of ev
 }
 
 let fit = venue.screen, picture = null; // fit: how the picture is bent onto the tarp's marks. picture: its size, and where the mouse is on it
-let detail = 1, slow = 0, fps = 0; // on a computer that can't keep up, draw fewer pixels. fps: how many frames a second we manage
+const pace = new Pace(); let fps = 0; // pace: draws fewer pixels on a computer that can't keep up. fps: how many frames a second we manage
 function resize() {
   const a = venue.imageWidth / venue.imageHeight, { w, h } = picture = lay($('stage'), a, fit);
   $('stage').style.setProperty('--u', w / 100 + 'px');
-  const maxDpr = settings.graphics.capDpr ? 1 : 2;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, maxDpr) * detail); renderer.setSize(w, h, false); tv.resize(); camera.aspect = a; tarpView();
+  const g = settings.graphics;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, g.capDpr ? 1 : 2, g.maxLines ? g.maxLines / h : Infinity) * pace.detail); renderer.setSize(w, h, false); tv.resize(); camera.aspect = a; tarpView();
 }
 /** Draws from the shooter's eye, through the tarp. Replays use their own camera. */
 function tarpView() {
@@ -640,12 +642,12 @@ $('standard').addEventListener('click', () => setPicture(PICTURE));
 function applyEffects() {
   const on = settings.effects, g = settings.graphics;
   tv.setDirect(!on.post); Object.assign(tv.on, { blur: on.blur, occlusion: on.occlusion, glow: on.glow }); tv.setSmoothing(on.smoothing);
-  rink.setShadows(on.shadows); rink.setShadowSize(g.shadowSize); rink.setReflection(on.reflection); rink.setCrowd(on.crowd); theatre.stage.on = on.show;
+  rink.setShadows(on.shadows); rink.setShadowSize(g.shadowSize); rink.setReflection(on.reflection, g.lightIce); rink.setCrowd(on.crowd, g.lightCrowd); theatre.stage.on = on.show;
   for (const b of $('fx').children) b.setAttribute('aria-pressed', String(on[b.dataset.k]));
   drawGraphics();
 }
-const SHADOW_SIZES = [4096, 1024, 512];
-const setGraphics = (to) => { Object.assign(settings.graphics, to); store('settings', settings); applyEffects(); detail = 1; slow = 0; resize(); };
+const SHADOW_SIZES = [4096, 2048, 1024, 512];
+const setGraphics = (to) => { Object.assign(settings.graphics, to); store('settings', settings); applyEffects(); pace.start(); resize(); };
 function drawGraphics() {
   const g = settings.graphics, [sh, dpr, minD] = $('gfx').children;
   if (!sh) return;
@@ -660,13 +662,14 @@ function drawGraphics() {
   minD.addEventListener('click', () => setGraphics({ minDetail: settings.graphics.minDetail > 0.4 ? 0.35 : 0.55 }));
   $('gfx').append(sh, dpr, minD);
 }
-const setEffects = (to) => { Object.assign(settings.effects, to); store('settings', settings); applyEffects(); detail = 1; slow = 0; resize(); };
+const setEffects = (to) => { Object.assign(settings.effects, to); store('settings', settings); applyEffects(); pace.start(); resize(); };
 for (const [k, name] of Object.entries(EFFECTS)) { const b = document.createElement('button'); b.textContent = name; b.dataset.k = k; b.addEventListener('click', () => setEffects({ [k]: !settings.effects[k] })); $('fx').append(b); }
 const allEffects = (v) => setEffects(Object.fromEntries(Object.keys(EFFECTS).map((k) => [k, v])));
 $('fxall').addEventListener('click', () => { setGraphics(GRAPHICS); allEffects(true); });
-$('fxlow').addEventListener('click', () => { setGraphics({ shadowSize: 512, capDpr: true, minDetail: 0.35 }); allEffects(false); });
+$('fxmid').addEventListener('click', () => { setGraphics(BALANCED); setEffects({ ...Object.fromEntries(Object.keys(EFFECTS).map((k) => [k, true])), blur: false }); });
+$('fxlow').addEventListener('click', () => { setGraphics({ ...BALANCED, shadowSize: 512, capDpr: true, minDetail: 0.35 }); allEffects(false); });
 $('fxnone').addEventListener('click', () => allEffects(false));
-setInterval(() => { if (!$('picture').hidden) $('fps').textContent = `${Math.round(fps)} frames a second, at ${Math.round(detail * 100)}% detail`; }, 250);
+setInterval(() => { if (!$('picture').hidden) $('fps').textContent = `${Math.round(fps)} frames a second, at ${Math.round(pace.detail * 100)}% detail`; }, 250);
 $('projector').addEventListener('click', () => setPicture({ brightness: 130, contrast: 105, colour: 115, shadows: 30 }));
 drawPicture(); applyEffects();
 
@@ -1038,8 +1041,7 @@ function tickSkate(dt) {
 let last = performance.now();
 renderer.setAnimationLoop((now) => {
   const took = now - last, dt = Math.max(0, Math.min(0.05, took / 1000)); last = now; // the first frame can be stamped before the page was ready
-  if (took < 250) slow = Math.max(0, slow + (took > 24 ? 1 : -1)); // longer gaps are a hidden tab, not slow drawing
-  if (slow > 90 && detail > settings.graphics.minDetail) { detail = Math.max(settings.graphics.minDetail, detail * 0.8); slow = 0; resize(); }
+  if (pace.frame(took, settings.graphics.minDetail, !live && !replay && !trip && !show)) resize();
   if (took < 250) fps += (1000 / took - fps) * 0.05;
   if (show) {
     show.frame(dt); if (show.done) leaveIntro();

@@ -147,8 +147,10 @@ guests see this session. A part of the net is only judged after 5 shots on it.
 Press `B` to set brightness, contrast, colour and shadow detail at the tarp, with the room lit as it will be. It is saved on this computer.
 **Projector** is a brighter starting point, not measured on a real projector.
 
-If the picture stutters, switch effects off under **Effects** in the same panel: shadows, background blur, contact shadows, glow, ice reflection, crowd, the intro's light show,
-and smooth edges. The panel shows the frame rate as you go; smooth edges, background blur and the light show cost the most. The choice is saved on this computer.
+If the picture stutters, press **Balanced** under **Effects** in the same panel. It keeps every effect but the background blur, with a simpler crowd and ice
+reflection, and draws at most 1080 lines; it's meant for laptops. **Low hardware** is much plainer. You can also switch effects off one by one: shadows, background blur, contact shadows, glow, ice reflection, crowd, the intro's light show,
+and smooth edges. The panel shows the frame rate as you go; the ice reflection, crowd and background blur
+cost the most. The choice is saved on this computer. A game that can't keep up lowers its own resolution, and raises it again between shots once it's running smoothly.
 
 ## TV monitor
 
@@ -283,6 +285,7 @@ press **set it from this picture** (also with the filter off). The fit is kept i
 | `game/goalie.js`, `rig.js`, `assets/` | The goalie: animation, skeleton, models |
 | `game/main.js` | Game loop and stats |
 | `game/rink.js` | Arena: stands, net and lights |
+| `game/pace.js` | Lowers the resolution when the computer can't keep up, and raises it again |
 | `game/boards.js`, `ice.js`, `crowd.js` | Boards and glass; ice and its reflections; fans. Edit `SPONSORS` in `boards.js` to change the boards; sponsors' pictures are in `game/assets/sponsors/` |
 | `game/match.js`, `plans.js` | Rules of the matches; the weekly practice plan |
 | `game/calls.js`, `announcer.js`, `snapshot/voice.py`, `speak.py` | The announcer: what he says, when, and his voice |
