@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { skeleton } from '../game/rig.js';
 import { FT, MPH, NET, LEVELS, SPOTS, RUSHES, spotPlace, spotDistance, toRoom, toRink, makeRush, makeShot, setStance, planSave, poseAt, hitPart, resolveShot, points, PRESETS, DIALS, dialsOf, goalieId, levelFor, saveRate } from '../game/sim.js';
+import { gloveHand } from '../game/rig.js';
 
 const venue = { puckToTarp: 15 * FT, puckX: 0, viewHeight: 2 * FT };
 const still = { x: 0, gloveY: 0, blockerY: 0 };
@@ -79,7 +80,7 @@ test('his hands never leave his arms', () => {
     const plan = planSave(level, stance, () => front, s, r);
     for (let t = 0; t < 1.2; t += 0.05) {
       const pose = poseAt(plan, stance, t, r()), k = skeleton(pose);
-      for (const h of ['glove', 'blocker']) assert.ok(Math.hypot(k[h].wrist[0] - pose[h][0], k[h].wrist[1] - pose[h][1]) < 0.005, `${h} at ${t}`);
+      for (const [h, at] of [['glove', gloveHand(pose)], ['blocker', pose.blocker]]) assert.ok(Math.hypot(k[h].wrist[0] - at[0], k[h].wrist[1] - at[1]) < 0.005, `${h} at ${t}`);
     }
   }
 });

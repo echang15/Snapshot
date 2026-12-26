@@ -43,7 +43,7 @@ export class Wardrobe {
     const figure = this.model.clone(), own = [], retint = (o, set) => { const m = o.material.clone(); m.onBeforeCompile = o.material.onBeforeCompile; set(m); o.material = m; own.push(m); };
     if (face === 1) {
       for (const o of [...figure.children]) if (/^teammate/.test(o.name)) figure.remove(o);
-      for (const o of this.mask.children) if (/^goalie/.test(o.name)) { const c = o.clone(); c.position.fromArray(TO_FACE); figure.add(c); }
+      for (const o of this.mask.children) if (/^goalie/.test(o.name)) { const c = o.clone(); c.visible = true; c.position.fromArray(TO_FACE); figure.add(c); }
     }
     figure.traverse((o) => {
       if (!o.isMesh) return;

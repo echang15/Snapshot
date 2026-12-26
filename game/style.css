@@ -141,6 +141,18 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #intro .faceoff { position: absolute; left: 0; right: 0; bottom: 5%; display: grid; grid-template-columns: 1fr 1.05fr 1fr; align-items: center; padding: calc(1.2 * var(--u)) 3%; background: linear-gradient(90deg, rgb(4 83 44 / .95), rgb(2 20 12 / .95) 38% 62%, rgb(24 25 28 / .95)); border-block: calc(.35 * var(--u)) solid #feb81c; }
 #intro .faceoff .name { font-size: calc(4.6 * var(--u)); animation: inLeft .5s cubic-bezier(.2, .9, .2, 1) both; } #intro .faceoff .r { flex-direction: row-reverse; text-align: right; animation-name: inRight; }
 #intro .record { text-align: center; min-height: calc(10 * var(--u)); display: grid; align-content: center; gap: .15em; } #intro .record > * { animation: slam .4s .9s cubic-bezier(.2, .9, .2, 1) both; } #intro .record b { font-size: calc(2.5 * var(--u)); overflow-wrap: anywhere; } #intro .record strong { font-size: calc(6 * var(--u)); color: #feb81c; } #intro .record small { font-size: calc(1.7 * var(--u)); font-weight: 700; color: #d3e9dc; }
+/* Launch intro: Knights Snap Shot. */
+#intro .launch-stage { position: absolute; inset: 0; }
+#intro .launch-kicker { position: absolute; inset: auto 0 12%; display: flex; flex-direction: column; align-items: center; gap: calc(1.2 * var(--u)); animation: slam .65s .15s cubic-bezier(.2, .9, .2, 1) both; }
+#intro .launch-kicker img { width: calc(11 * var(--u)); height: auto; filter: drop-shadow(0 .2em .5em rgb(0 0 0 / .85)); }
+#intro .launch-kicker span { padding: .16em .7em; background: #06331d; border: calc(.2 * var(--u)) solid #feb81c; color: #feb81c; font-size: calc(3.2 * var(--u)); letter-spacing: .08em; text-shadow: none; }
+#intro .launch-tag { position: absolute; inset: auto 0 11%; text-align: center; font-size: calc(6.5 * var(--u)); color: #fff; letter-spacing: .05em; animation: slam .4s cubic-bezier(.2, .9, .2, 1) both; }
+#intro .launch-hero { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 45%, rgb(4 83 44 / .48), rgb(2 14 8 / .72) 70%); animation: slam .48s cubic-bezier(.18, .92, .24, 1) both; }
+#intro .launch-hero img { width: calc(18 * var(--u)); height: auto; margin-bottom: calc(.8 * var(--u)); filter: drop-shadow(0 .25em .7em rgb(0 0 0 / .85)); }
+#intro .launch-hero b { font-size: calc(6.2 * var(--u)); color: #fff; letter-spacing: .12em; }
+#intro .launch-hero strong { font-size: calc(13.5 * var(--u)); color: #feb81c; line-height: .9; text-shadow: 0 .06em .25em rgb(0 0 0 / .9); }
+#intro .launch-hero span { margin-top: calc(1.2 * var(--u)); padding: .18em .8em; background: #feb81c; color: #06331d; font-size: calc(2.7 * var(--u)); letter-spacing: .1em; text-shadow: none; }
+#intro .launch-hint { position: absolute; left: 0; right: 0; bottom: 2.2%; text-align: center; font-style: normal; font-size: calc(1.65 * var(--u)); font-weight: 600; letter-spacing: .06em; color: rgb(255 255 255 / .78); }
 /* Lining up: the gold frame is the edge of the picture. */
 #align { position: absolute; left: 20%; right: 20%; top: 22%; z-index: 4; padding: 2%; background: rgb(3 24 14 / .95); border-radius: calc(.4 * var(--u)); font-size: calc(1.8 * var(--u)); } #align .row { flex-wrap: wrap; margin-top: .6em; } #align h2 { margin-top: 1.1em; } #align p { color: #d3e9dc; line-height: 1.3; } #align > p:last-child { font-size: .85em; margin-top: .5em; } #alsay { min-height: 2.6em; font-weight: 600; }
 #align button:is(.gold, [aria-pressed=true]) { background: #feb81c; color: #1c1206; font-weight: 700; } #align button:focus-visible { outline: calc(.35 * var(--u)) solid #fff; }

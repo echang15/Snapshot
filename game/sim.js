@@ -2,7 +2,7 @@
 // unit-tested. Metres and seconds. Origin: floor at the centre of the tarp.
 // +x = shooter's right, +y = up, +z = from the tarp toward the shooter.
 
-import { skeleton, SHOULDER, REACH } from './rig.js';
+import { skeleton, withinReach } from './rig.js';
 
 export const FT = 0.3048;
 export const MPH = 0.44704;
@@ -181,14 +181,14 @@ const READY = {
   head: [0, 1.235], neck: [0, 1.05], hip: [0, 0.74],
   lPadTop: [-0.19, 0.70], lPadToe: [-0.31, 0.13],
   rPadTop: [0.19, 0.70], rPadToe: [0.31, 0.13],
-  blocker: [-0.51, 0.70], glove: [0.54, 0.78],
+  blocker: [-0.51, 0.70], glove: [0.80, 0.50],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
 const BUTTERFLY = {
   head: [0, 1.08], neck: [0, 0.87], hip: [0, 0.52],
   lPadTop: [-0.10, 0.17], lPadToe: [-0.68, 0.14],
   rPadTop: [0.10, 0.17], rPadToe: [0.68, 0.14],
-  blocker: [-0.51, 0.54], glove: [0.54, 0.62],
+  blocker: [-0.51, 0.54], glove: [0.78, 0.44],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
 // Other ways to go down, as changes to the butterfly for a puck on his left (the shooter's right).
@@ -259,12 +259,6 @@ export function planSave(level, stance, placeAt, shot, rng = Math.random) {
 /** When to stop his movement: just after a save, or once he sees he's beaten. */
 export function settleTime(outcome, plan) {
   return outcome.part ? outcome.t + 0.06 : Math.max(outcome.t, plan.react) + 0.3;
-}
-
-/** The nearest point to p that the hand can get to: as far as his arm is long. */
-function withinReach(hand, pose, p) {
-  const shoulder = [pose.neck[0] + (hand === 'glove' ? SHOULDER : -SHOULDER), pose.neck[1] - 0.06], d = Math.hypot(p[0] - shoulder[0], p[1] - shoulder[1]);
-  return d > REACH ? mix2(shoulder, p, REACH / d) : p;
 }
 
 /** His pose t seconds after release. pose.x is relative to the layout's goalieX. */

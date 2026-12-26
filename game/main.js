@@ -5,7 +5,8 @@ import { Broadcast } from './post.js';
 import { Effects } from './effects.js';
 import { Goalie, loadSkater } from './goalie.js';
 import { gloveOut } from './rig.js';
-import { play, setVolume, setTension, soundDelay, unlock } from './audio.js';
+import { loadMotion } from './motion.js';
+import { play, setVolume, setTension, soundDelay, unlock, audioRunning } from './audio.js';
 import { Players } from './players.js';
 import { Replay } from './replay.js';
 import { Report } from './report.js';
@@ -13,7 +14,7 @@ import { reaction, react, Habits } from './moves.js';
 import { ZONES, TARGET, summarize, nextTarget, judge, describe, releasePoints } from './feedback.js';
 import { Match, GAMES } from './match.js';
 import { Wardrobe } from './avatar.js';
-import { Intro, Fitting } from './intro.js';
+import { Intro, Fitting, LaunchIntro } from './intro.js';
 import { lay, fits, plain } from './screen.js';
 import * as announcer from './announcer.js';
 import { welcome, score, snap, finalScore } from './calls.js';
@@ -81,6 +82,7 @@ const onStick = () => (!live && guard.puck && guard.now - guard.puck.t < 0.4 ? n
 let easeFrom = null, easeT = 0, shownPose = null, wasDown = 0, waited = 0;
 let replay = null, wipeTimer, covered = false; // replay: the goal being shown again
 let show = null; // the match intro or the avatar fitting, while it has the arena
+await loadMotion();
 const habits = new Habits(), guard = new Guard(); // guard: how he plays the puck on your stick
 let handling = null; // mouse mode: where Shift and the mouse have put the puck, [x, z]
 let input = 'mouse', noticeTimer; // input: where shots come from, as the server reports it
@@ -548,9 +550,10 @@ const actions = {
 };
 const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', c: 'setup', b: 'picture', v: 'avatar', l: 'align', w: 'session', h: 'report', g: 'level', s: 'spot', a: 'spotBack', ' ': 'go', f: 'full', e: 'export', r: 'reset', p: 'players', n: 'next', m: 'mute', k: 'announcer', '-': 'quieter', '=': 'louder', '+': 'louder' };
 const ALWAYS = ['mute', 'louder', 'quieter', 'full'];
-addEventListener('keydown', (e) => { unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+addEventListener('keydown', (e) => { const wasSilent = !audioRunning(); unlock(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (finding) { if (e.key === 'Escape' || command(e)) { e.preventDefault(); finding = null; } return; }
-  if (show && !openPanel() && !ALWAYS.includes(keys[e.key.toLowerCase()])) { e.preventDefault(); return leaveIntro(); } // any other key skips the intro
+  const skipKey = e.key === ' ' || e.key === 'Escape' || e.key === 'Enter';
+  if (show && !openPanel() && !ALWAYS.includes(keys[e.key.toLowerCase()])) { e.preventDefault(); if (show.isLaunch && wasSilent && !skipKey) return; return leaveIntro(); } // any other key skips the intro
   const id = openPanel(), key = e.key.toLowerCase(), typing = e.target.tagName === 'INPUT' && e.target.type !== 'range', cmd = command(e);
   if (cmd && !(typing && key === '.')) { e.preventDefault(); return clicker(cmd); }
   if (id === 'align') {
@@ -649,12 +652,21 @@ addEventListener('pointerdown', (e) => {
 });
 addEventListener('pointermove', (e) => { if (drag) moveCorner(corner, e.clientX / innerWidth + drag[0], e.clientY / innerHeight + drag[1]); });
 addEventListener('pointerup', () => { drag = null; });
-$('view').addEventListener('pointerdown', () => { if (!$('align').hidden) return; unlock(); if (show) return openPanel() ? undefined : leaveIntro(); if (replay) return endReplay(); charge = performance.now(); $('power').hidden = false; });
+$('view').addEventListener('pointerdown', () => { if (!$('align').hidden) return; const wasSilent = !audioRunning(); unlock(); if (show) { if (show.isLaunch && wasSilent) return; return openPanel() ? undefined : leaveIntro(); } if (replay) return endReplay(); charge = performance.now(); $('power').hidden = false; });
 addEventListener('pointerup', (e) => {
   if (charge === null) return;
   const [u, v] = picture.at(e.clientX, e.clientY), mph = power(); charge = null; $('power').hidden = true;
   takeShot({ x: (u - 0.5) * venue.imageWidth, y: venue.imageBottom + (1 - v) * venue.imageHeight, speed: mph * MPH, simulated: true, from: handling || undefined });
 });
+
+let playersReady = false;
+function maybeOpenSession() { if (playersReady && !show && !sessionStorage.getItem('snapshot.asked') && !openPanel()) openSession(); }
+function startLaunchIntro() {
+  show = new LaunchIntro(theatre, { box: $('intro'), play, effects });
+  show.isLaunch = true;
+  show.begin = () => { endShow(); maybeOpenSession(); };
+  $('stage').classList.add('show');
+}
 
 /** Fills the picture with the calibration pattern while setup looks for it. */
 function showPattern(what) { for (const [id, when] of [['pattern', 'pattern'], ['whole', 'whole']]) { const p = $(id); if (what === when && !p.src.endsWith('.png')) p.src = '/api/pattern.png'; p.hidden = what !== when; } }
@@ -662,7 +674,7 @@ function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws`), link = $('link');
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
-    if (m.type === 'hello') { showPattern(m.show); const was = input; handling = null; input = m.source === 'cameras' ? 'camera' : m.source; if (was !== input) leaveRound(); players.load(input).then(() => { if (!sessionStorage.getItem('snapshot.asked') && !openPanel()) openSession(); }); link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release. Shift + move: stickhandle', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
+    if (m.type === 'hello') { showPattern(m.show); const was = input; handling = null; input = m.source === 'cameras' ? 'camera' : m.source; if (was !== input) leaveRound(); players.load(input).then(() => { playersReady = true; maybeOpenSession(); }); link.className = ''; link.textContent = { mouse: 'Mouse mode: hold, aim, release. Shift + move: stickhandle', synthetic: 'Simulated cameras', cameras: 'Cameras on', replay: 'Replaying a clip' }[m.source]; }
     else if (m.type === 'shot') takeShot({ x: m.x, y: m.y, speed: m.speed, flightSpeed: m.flight_speed, age: m.age, from: m.from });
     else if (m.type === 'puck') { if (!live && !replay && !paused()) guard.see(performance.now() / 1000 - m.age, m.x, m.z); }
     else if (m.type === 'show') showPattern(m.what);
@@ -673,7 +685,7 @@ function connect() {
   ws.onclose = () => { link.className = 'bad'; link.textContent = 'Tracker disconnected'; setTimeout(connect, 1500); };
 }
 
-reposition(); drawStats(); connect();
+reposition(); drawStats(); connect(); startLaunchIntro();
 if (fit && !fits(fit, innerWidth, innerHeight)) notice('Press F for full screen, so the picture lands on the tarp\'s marks');
 
 // ---- Main loop
@@ -713,7 +725,7 @@ renderer.setAnimationLoop((now) => {
   }
   shownPose = pose;
   waited = live || trip || guard.busy || paused() || easeT < 0.6 && easeFrom ? 0 : waited + dt;
-  pose = habits.apply(pose, waited, () => play('stick', { gain: 0.35 }));
+  pose = habits.apply(pose, waited, replay ? step : dt, !!live && !decided, () => play('stick', { gain: 0.35 }));
   if (pose.butterfly > 0.55 && wasDown <= 0.55) for (const s of [-1, 1]) effects.spray([place.goalieX + pose.x + s * 0.5 * pose.size, 0.02, place.goalieZ + 0.12], [s * 1.5, 0.9, 0.7], 55, 0.9, 0.22), s > 0 && play('stop', { gain: 0.8, rate: replay ? 0.5 : 1 }); // his pads hit the ice
   wasDown = pose.butterfly;
   if (live) {

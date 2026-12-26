@@ -1,8 +1,9 @@
 // The introduction to a two-player match: the lights go down, each player skates in, then they face off. Also the
-// place where you try on an avatar. Both borrow the arena, with the net and the goalie out of the way.
+// launch intro for Knights Snap Shot, and the place where you try on an avatar.
 import * as THREE from 'three';
 import { introduction } from './calls.js';
 import { career, rivalry, lookOf } from './profile.js';
+import { playMusic, stopMusic, audioRunning } from './audio.js';
 
 const Z = 11; // where they stand: open ice, well out from the goal line
 const BEAT = 0.6, TITLE = 3 * BEAT, SKATES = 2 * BEAT, FACE = 2 * BEAT, STATS = 7 * BEAT, EACH = SKATES + FACE + STATS, FACEOFF = 10 * BEAT;
@@ -36,6 +37,7 @@ export class Intro extends Show {
     super(set); Object.assign(this, { people, label, box, play, effects, scene: null, beat: -1, clock: 0, held: 0, voice, games: undefined });
     this.looks = people.map(lookOf); this.looks.forEach((l, i) => this.add(l, i ? 'black' : 'green'));
     this.t = brief ? TITLE + 2 * EACH : 0; this.length = TITLE + 2 * EACH + FACEOFF;
+    playMusic({ offset: brief ? 7.5 : 0, gain: 0.68, loop: true, loopStart: 7.5, loopEnd: 22.5, fadeIn: 0.25 });
     const words = (g) => introduction(people, this.looks, game, g); this.words = words(null);
     if (!brief) voice.prepare(this.words.title, ...this.words.stars.flat());
     games.then((g) => { this.games = g; this.words = words(g); voice.prepare(this.words.faceoff); if (this.scene === 'faceoff') this.record(); });
@@ -44,7 +46,7 @@ export class Intro extends Show {
   }
 
   get done() { return this.t >= this.length; }
-  end() { super.end(); this.box.hidden = true; this.box.replaceChildren(); }
+  end() { stopMusic(0.55); super.end(); this.box.hidden = true; this.box.replaceChildren(); }
 
   /** Scenes wait for the announcer to finish, though not forever. */
   advance(dt) {
@@ -55,8 +57,7 @@ export class Intro extends Show {
   }
 
   frame(dt) {
-    this.advance(dt); this.clock += dt; const beat = Math.floor(this.clock / BEAT);
-    if (beat !== this.beat) { this.beat = beat; if (this.t < this.length - 1) this.play('drum', { gain: beat % 2 ? 0.45 : 0.8 }); }
+    this.advance(dt); this.clock += dt;
     const t = this.t - TITLE;
     if (t < 0) return this.title(this.t);
     if (t < 2 * EACH) return this.star(Math.floor(t / EACH), t % EACH);
@@ -118,5 +119,100 @@ export class Intro extends Show {
     if (!this.games) { if (this.games === null) this.middle.replaceChildren(el('small', 'Their record couldn\'t be loaded')); return; }
     const r = rivalry(this.games, ...this.people.map((p) => p.name)); this.middle.replaceChildren(el('b', r.headline));
     if (this.games.length) this.middle.append(el('strong', `${r.wins} \u2013 ${r.losses}`), el('small', r.last));
+  }
+}
+
+/** Game launch intro video for Knights Snap Shot, synced to the 128 BPM arena anthem. */
+export class LaunchIntro extends Show {
+  constructor(set, { box, play, effects }) {
+    super(set);
+    Object.assign(this, { box, play, effects, length: 12.5, scene: null, stopped: false, fired: false, lamp: 0 });
+    this.add({ number: 19, face: 0, skin: 0, visor: 'clear' }, 'green');
+    this.add({ number: 27, face: 1, skin: 1, visor: 'tinted' }, 'green');
+    for (const f of this.figures) f.visible = false;
+    this.hint = el('div', '', 'launch-hint');
+    this.stage = el('div', '', 'launch-stage');
+    box.replaceChildren(this.stage, this.hint); box.hidden = false;
+    playMusic({ offset: 0, gain: 0.78, loop: false, fadeIn: 0.1 });
+  }
+
+  get done() { return this.t >= this.length; }
+  end() { stopMusic(0.5); this.set.rink.setLamp(0); super.end(); this.box.hidden = true; this.box.replaceChildren(); }
+  enter(name) { if (this.scene === name) return false; this.scene = name; return true; }
+  show(...parts) { this.stage.replaceChildren(...parts); }
+
+  frame(dt) {
+    this.t += dt;
+    this.hint.textContent = audioRunning() ? 'Space or click to skip' : 'Click anywhere for sound  \u2022  Space to skip';
+    const { puck, rink } = this.set, [f0, f1] = this.figures;
+
+    if (this.t < 1.875) {
+      if (this.enter('reveal')) {
+        this.light('title'); this.play('boom');
+        const k = el('div', undefined, 'launch-kicker');
+        k.append(el('img', undefined, ''), el('span', 'Delaware Knights Hockey'));
+        k.firstChild.src = 'assets/knights.png'; k.firstChild.alt = '';
+        this.show(k);
+      }
+      puck.visible = true; puck.position.set(0, 0.014, Z); puck.rotation.set(0, this.t * 2.4, 0);
+      this.look([-1.05 + this.t * 0.55, 0.22 + this.t * 0.16, 2.7 - this.t * 0.55], [0, 0.10, 0], 32);
+    } else if (this.t < 5.625) {
+      const u = this.t - 1.875;
+      if (this.enter('rush')) {
+        this.light('star'); this.play('boom'); this.play('stride'); this.play('stride', { delay: 0.38 }); this.play('stride', { delay: 0.76 });
+        this.show(el('div', 'Step On The Ice', 'launch-tag'));
+      }
+      puck.visible = false; rink.net.group.visible = true;
+      f0.visible = true; f1.visible = true;
+      const p0 = ease(u / 2.2), p1 = ease((u - 0.35) / 2.3);
+      f0.position.set(-0.35 + 0.35 * p0, 0, Z - 5.2 * (1 - p0)); f0.rotation.y = 0.28 * (1 - p0) - 0.18;
+      f1.position.set(1.25 - 0.45 * p1, 0, Z - 5.6 * (1 - p1)); f1.rotation.y = -0.35;
+      if (!this.stopped && u > 1.75) {
+        this.stopped = true; this.play('stop');
+        for (const e of [-1, 1]) this.effects.spray([e * 0.28, 0.02, Z + 0.15], [-1.3, 1.35, 1.8], 120, 1.2, 0.2);
+      }
+      this.look([-1.15 + 0.35 * ease(u / 3.75), 0.32 + 0.35 * ease(u / 3.75), 2.9 - 0.4 * ease(u / 3.75)], [0.15, 0.85, -0.5], 42);
+    } else if (this.t < 7.5) {
+      const u = (this.t - 5.625) / 1.875;
+      if (this.enter('shot')) {
+        this.play('boom', { gain: 0.7 });
+        this.show(el('div', 'Light The Lamp', 'launch-tag'));
+        f0.visible = f1.visible = false; rink.net.group.visible = true;
+      }
+      puck.visible = true;
+      if (u < 0.72) {
+        const w = u / 0.72;
+        puck.position.set(0, 0.014, 5.2); puck.rotation.set(0, w * 4, 0);
+        this.look([-0.65 + 0.45 * w, 0.26 + 0.2 * w, 6.9 - Z - 0.6 * w], [0, 0.25, 4.2 - Z], 34);
+      } else {
+        if (!this.fired) {
+          this.fired = true; this.play('stick', { gain: 1 });
+          this.effects.spray([0, 0.02, 5.2], [0.4, 0.9, -1.8], 95, 0.9, 0.14);
+        }
+        const s = Math.min(1, (u - 0.72) / 0.28);
+        puck.position.set(0.62 * s, 0.02 + 0.94 * s, 5.2 - 5.15 * s);
+        puck.rotation.set(0.4, s * 18, 0);
+        this.look([-0.2 + 0.2 * s, 0.46 + 0.35 * s, 6.3 - Z - 3.0 * s], [0.3 * s, 0.65 * s + 0.2, -Z], 34);
+      }
+    } else {
+      const u = this.t - 7.5;
+      if (this.enter('drop')) {
+        rink.setHouse(null); rink.net.group.visible = true;
+        rink.hitNet(new THREE.Vector3(0.62, 0.96, 0.05));
+        this.play('net', { gain: 1.1 }); this.play('horn', { gain: 0.55 }); this.play('cheer', { gain: 0.8 });
+        rink.cheer(); this.lamp = 1;
+        f0.visible = f1.visible = true;
+        const hero = el('div', undefined, 'launch-hero');
+        const crest = el('img', undefined, ''); crest.src = 'assets/knights.png'; crest.alt = '';
+        hero.append(crest, el('b', 'Knights'), el('strong', 'Snap Shot'), el('span', 'Delaware Knights Hockey'));
+        this.show(hero);
+      }
+      this.lamp = Math.max(0, this.lamp - dt * 0.22);
+      rink.setLamp(this.lamp > 0 ? 0.5 + 0.5 * Math.sin(this.t * 14) : 0);
+      puck.visible = true; puck.position.set(0.62, 0.03, -0.35);
+      f0.position.set(-1.35, 0, 5.5); f0.rotation.y = 0.35;
+      f1.position.set(1.45, 0, 5.8); f1.rotation.y = -0.4;
+      this.look([0.12 * Math.sin(u * 0.5), 1.05 + 0.1 * u, 3.6 - Z + 0.65 * u], [0, 0.72, -Z], 32);
+    }
   }
 }

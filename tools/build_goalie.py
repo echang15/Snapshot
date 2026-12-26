@@ -19,8 +19,8 @@ from skimage.measure import marching_cubes
 
 ROOT = Path(__file__).resolve().parent.parent
 RIG = json.loads(subprocess.run(["node", "--input-type=module", "-e", """
-import { poseAt } from './game/sim.js'; import { skeleton } from './game/rig.js';
-console.log(JSON.stringify(skeleton(poseAt(null, { x: 0, gloveY: 0, blockerY: 0 }, 0))));"""],
+import { poseAt } from './game/sim.js'; import { skeleton, SEWN } from './game/rig.js';
+console.log(JSON.stringify(skeleton({ ...poseAt(null, { x: 0, gloveY: 0, blockerY: 0 }, 0), ...SEWN })));"""],
     cwd=ROOT, capture_output=True, text=True, check=True).stdout)
 RNG = np.random.default_rng(4)
 GREEN, WHITE, GOLD, BLACK = (4, 100, 52), (250, 250, 249), (254, 184, 28), (22, 23, 25)  # the Delaware Knights' colours

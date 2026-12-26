@@ -8,6 +8,7 @@ const EVENTS = {
   whistle: [['whistle'], 0.3, 0.45], cheer: [['cheer'], 0.75, 0.2], ohh: [['ohh'], 0.6, 0.2],
 };
 let ctx, out, bus, echo, murmur, level = 1, tension = 0;
+let anthem = null, music = null, pendingMusic = null;
 const clips = {};
 
 /** 0 is silent, 1 is full. Takes effect at once, even on a sound that is playing. */
@@ -15,6 +16,46 @@ export function setVolume(v) { level = v; if (out) out.gain.value = v; }
 
 /** How worked up the crowd is while you play, 0 to 1. */
 export function setTension(v) { if (murmur && Math.abs(v - tension) > 0.02) { tension = v; murmur.gain.setTargetAtTime(0.16 + 0.24 * v, ctx.currentTime, 0.6); } }
+
+export const audioRunning = () => ctx?.state === 'running';
+
+function startMusicNow(opts) {
+  if (!ctx || !anthem || ctx.state !== 'running') return;
+  stopMusic(0.08);
+  const { offset = 0, gain = 0.72, loop = true, loopStart = 7.5, loopEnd = 22.5, fadeIn = 0.15, startedAt } = opts;
+  const elapsed = startedAt ? (performance.now() - startedAt) / 1000 : 0;
+  let at = offset + elapsed;
+  if (loop && at >= loopEnd) at = loopStart + ((at - loopStart) % (loopEnd - loopStart));
+  if (!loop && at >= anthem.duration) return;
+  const s = ctx.createBufferSource(), g = ctx.createGain(), t = ctx.currentTime;
+  s.buffer = anthem; s.loop = loop;
+  if (loop) { s.loopStart = loopStart; s.loopEnd = Math.min(loopEnd, anthem.duration); }
+  g.gain.setValueAtTime(0.001, t);
+  g.gain.linearRampToValueAtTime(gain, t + fadeIn);
+  s.connect(g); g.connect(bus); s.start(t, at);
+  music = { s, g };
+  pendingMusic = null;
+}
+
+/** Plays the epic arena anthem. Syncs to wall-clock if audio unlocks slightly after start. */
+export function playMusic(opts = {}) {
+  pendingMusic = { startedAt: performance.now(), ...opts };
+  if (ctx?.state === 'running' && anthem) startMusicNow(pendingMusic);
+}
+
+/** Fades out and stops the anthem. */
+export function stopMusic(fade = 0.5) {
+  pendingMusic = null;
+  if (!music || !ctx) return;
+  const { s, g } = music; music = null;
+  const t = ctx.currentTime;
+  try {
+    g.gain.cancelScheduledValues(t);
+    g.gain.setValueAtTime(Math.max(0.001, g.gain.value), t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + Math.max(0.02, fade));
+    s.stop(t + Math.max(0.03, fade) + 0.02);
+  } catch { /* already stopped */ }
+}
 
 /** Browsers only allow sound after a key or click, so this is called from those. */
 export function unlock() {
@@ -27,9 +68,12 @@ export function unlock() {
     for (let c = 0; c < 2; c++) { const d = room.getChannelData(c); let v = 0; for (let i = 0; i < n; i++) { const u = i / n; v += (Math.random() * 2 - 1 - v) * (0.75 - 0.6 * u); d[i] = i < ctx.sampleRate * 0.018 ? 0 : v * (1 - u) ** 2 * Math.exp(-u * 4); } }
     echo = ctx.createConvolver(); echo.buffer = room; echo.connect(out);
     for (const f of FILES) fetch(`assets/sounds/${f}.ogg`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b)).then((b) => { clips[f] = b; if (f === 'crowd') startCrowd(b); }).catch((e) => console.warn(`No sound for ${f}:`, e));
+    fetch('assets/sounds/anthem.wav').then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b)).then((b) => { anthem = b; if (pendingMusic && ctx.state === 'running') startMusicNow(pendingMusic); }).catch((e) => console.warn('No anthem music:', e));
     document.addEventListener('visibilitychange', () => (document.hidden ? ctx.suspend() : ctx.resume()));
   }
-  ctx.resume();
+  const p = ctx.resume();
+  if (p?.then) p.then(() => { if (pendingMusic && anthem && ctx.state === 'running') startMusicNow(pendingMusic); }).catch(() => {});
+  return p;
 }
 /** Seconds until a sound played now is heard. Infinite when there is none. */
 export const soundDelay = () => (ctx?.state === 'running' && level > 0 ? (ctx.baseLatency || 0) + (ctx.outputLatency || 0) : Infinity);

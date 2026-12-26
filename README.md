@@ -259,6 +259,7 @@ press **set it from this picture** (also with the filter off). The fit is kept i
 | `game/moves.js` | The goalie's reactions and habits, which never affect scoring |
 | `game/replay.js` | Slow-motion replays and their cameras |
 | `game/feedback.js`, `report.js` | Strong and weak spots, targets; the My shots screen |
+| `game/motion.js`, `tools/build_motion.py` | Recorded human movement for the goalie. The data used in this project was obtained from mocap.cs.cmu.edu; the database was created with funding from NSF EIA-0196217 |
 | `game/audio.js`, `tools/build_sounds.py` | Sounds, and how they were made from public-domain recordings (BigSoundBank, CC0, and Wikimedia Commons) |
 | `tools/build_fans.py` | Builds the detailed fans in the front rows from public-domain MakeHuman models |
 | `game/post.js` | The "TV camera": background blur, contact shadows, glow and colour |
