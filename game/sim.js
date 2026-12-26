@@ -181,14 +181,14 @@ const READY = {
   head: [0, 1.235], neck: [0, 1.05], hip: [0, 0.74],
   lPadTop: [-0.19, 0.70], lPadToe: [-0.31, 0.13],
   rPadTop: [0.19, 0.70], rPadToe: [0.31, 0.13],
-  blocker: [-0.51, 0.70], glove: [0.80, 0.50],
+  blocker: [-0.51, 0.70], glove: [0.57, 0.68],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
 const BUTTERFLY = {
   head: [0, 1.08], neck: [0, 0.87], hip: [0, 0.52],
   lPadTop: [-0.10, 0.17], lPadToe: [-0.68, 0.14],
   rPadTop: [0.10, 0.17], rPadToe: [0.68, 0.14],
-  blocker: [-0.51, 0.54], glove: [0.78, 0.44],
+  blocker: [-0.51, 0.54], glove: [0.55, 0.62],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
 // Other ways to go down, as changes to the butterfly for a puck on his left (the shooter's right).
