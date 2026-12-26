@@ -8,6 +8,7 @@ body.idle { cursor: none; }
 [hidden] { display: none !important; }
 
 /* A 1080p broadcast frame, scaled to fit the window. */
+#trouble { position: absolute; z-index: 5; left: 50%; top: 96px; transform: translateX(-50%); max-width: 1500px; margin: 0; padding: 10px 26px; background: #b3261e; color: #fff; font-size: 30px; font-weight: 700; text-align: center; } #trouble[hidden] { display: none; }
 #tv { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; margin: -540px 0 0 -960px; transform: scale(var(--k, 1)); overflow: hidden;
   display: grid; grid-template: 96px minmax(0, 1fr) 96px / 500px minmax(0, 1fr) 540px; gap: 28px; padding: 0 48px 28px;
   color: var(--ink); font: 500 28px "Barlow Condensed", "Bahnschrift", "Roboto Condensed", "Arial Narrow", sans-serif; font-variant-numeric: tabular-nums;

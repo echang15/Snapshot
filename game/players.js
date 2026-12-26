@@ -81,11 +81,11 @@ export class Players {
     for (const [id, mode] of [['beststreak', 'free'], ['bestround', 'timed'], ['bestshootout', 'shootout'], ['bestrush', 'rush'], ['besttarget', 'target'], ['bestquick', 'quick']]) $(id).textContent = (p && this.best(p, mode)) ?? '--';
   }
 
-  /** Saves a shot or round for `player`. Resolves to {before, after}, or null for a guest. */
-  async save(player, kind, data) {
+  /** Saves a shot or round for `player`. Resolves to {before, after}, or null for a guest. saved(id): told a shot's id, for `fixShot`. */
+  async save(player, kind, data, saved) {
     if (!player) return null;
     try {
-      const after = this.know(await api('POST', `/${player.id}/${kind}`, data));
+      const reply = await api('POST', `/${player.id}/${kind}`, data), after = this.know(reply); if (reply.saved) saved?.(reply.saved);
       if (data.source !== this.source) return null; // e.g. a mouse click while the cameras are on
       const i = this.list.findIndex((p) => p.id === after.id), before = this.list[i];
       if (i < 0) return null;
@@ -94,6 +94,12 @@ export class Players {
       if (this.isOpen) this.draw();
       return { before, after };
     } catch (e) { this.onNotice(`Not saved: ${e.message}`, true); return null; }
+  }
+
+  /** Gives a saved shot to another player, or deletes it when there's none. Throws if it can't. */
+  async fixShot(id, to) {
+    const r = await fetch(`/api/shots/${id}`, to ? { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ player: to.id }) } : { method: 'DELETE' });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server had a problem');
   }
 
   /** Every shot saved for the current player, oldest first. */

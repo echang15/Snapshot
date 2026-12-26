@@ -26,6 +26,8 @@ import { lookOf, FACES, SKINS, VISORS } from './profile.js';
 import { makePlan, progress, PLAN_SHOTS } from './plans.js';
 import { arrows, command, steer, steerGroups } from './clicker.js';
 import { Pace } from './pace.js';
+import { Awake } from './awake.js';
+import { Check } from './check.js';
 import { FreeSkate } from './skate.js';
 import { iceMap } from './icemap.js';
 import { MODES, roundOf, sessionOf, careerOf, matchOf, controlOf, leaderboardOf } from './onair.js';
@@ -119,7 +121,7 @@ let shots = []; // this session's shots, all players; the full history is on the
 let lastShot = { seq: 0 }; // the result shown last, for the monitor page
 const goalieOf = (player) => { const g = goalies[player?.id ?? 'guest']; return g && dialsOf(g) ? g : 'college'; };
 const level = () => levelFor(goalieOf(players.current));
-const PANELS = { question: null, session: 'w', players: 'p', difficulty: 'g', picture: 'b', report: 'h', matchup: '7', planner: '8', avatar: 'v', align: 'l', go: null, start: null }; // panel: the key that closes it again
+const PANELS = { question: null, session: 'w', players: 'p', difficulty: 'g', picture: 'b', report: 'h', matchup: '7', planner: '8', avatar: 'v', align: 'l', go: null, start: null, lastshot: 'j', check: null }; // panel: the key that closes it again
 const openPanel = () => Object.keys(PANELS).find((id) => !$(id).hidden);
 const paused = () => !!openPanel() || !$('pattern').hidden || !$('whole').hidden || !$('flash').hidden; // someone is at the keyboard, not shooting
 
@@ -145,6 +147,7 @@ function reposition() {
 
 /** A shot from the cameras or the mouse. x, y: metres on the tarp. age: seconds since it hit. from: where it left the stick, [x, z], if that was seen. */
 function takeShot({ x, y, speed, flightSpeed, age = 0, simulated, from: start }) {
+  awake.touch(); if (check.testing) return check.landed({ x, y, speed });
   if (openPanel() === 'start' && !show) closePanel('start'); // they are already shooting: free shoot it is
   if (paused() || show) return;
   if (round && round.state !== 'running') return;
@@ -201,11 +204,11 @@ function finish(s) {
   {
     const source = s.simulated ? 'mouse' : input;
     const row = { source, mode, goalie: goalieOf(s.player), spot: trip ? (trip.run.kind === 'oneTimer' ? 'oneTimer' : 'rush') : skate ? 'skate' : settings.spot, distance: Math.round(s.placeAt(0).dist / FT), x: +net.x.toFixed(3), y: +net.y.toFixed(3), mph: s.speed ? +(s.speed / MPH).toFixed(1) : null, result, part: part || '', release: s.release === null ? null : +s.release.toFixed(3) };
-    shots.push({ ...row, time: new Date().toISOString(), player: s.player?.id }); if (s.player) steppedUp(s.player.id);
+    const q = { ...row, time: new Date().toISOString(), player: s.player?.id, scored: !!round }; shots.push(q); if (s.player) steppedUp(s.player.id);
     if (cleared?.player === s.player?.id) cleared = null;
     if (result !== 'goal') cheered = false;
     round?.list.push({ ...row, target: round.target, hit: !!aim?.hit });
-    players.save(s.player, 'shots', row).then((saved) => {
+    q.saving = players.save(s.player, 'shots', row, (id) => { q.id = id; }); q.saving.then((saved) => {
       if (!saved) return;
       const { before, after } = saved, streak = players.best(after, 'free');
       if (before.hardest && Math.round(after.hardest) > Math.round(before.hardest)) celebrate('hardest', Math.round(after.hardest), result === 'goal');
@@ -707,6 +710,48 @@ const players = new Players({
   onRemove: (p) => { delete goalies[p.id]; store('goalies', goalies); },
   onChange: () => { reposition(); if (round?.state === 'over') setMode(DRILLS[mode] ? mode : 'free'); drawStats(); showResult('Ready', '', null); },
 });
+const awake = new Awake(); for (const e of ['keydown', 'pointerdown']) addEventListener(e, () => awake.touch());
+
+// ---- Putting the last shot right: it wasn't one, or someone else took it
+const latest = () => shots.reduce((a, b) => (!a || b.time >= a.time ? b : a), null); // clearing and restoring stats can leave them out of order
+const nameOf = (id) => players.list.find((p) => p.id === id)?.name ?? 'Guest';
+const shotText = (q) => `${{ goal: 'Goal', save: 'Save', post: 'Post', miss: 'Miss' }[q.result]}${q.mph ? `, ${Math.round(q.mph)} mph` : ''}, by ${nameOf(q.player)}`;
+/** to: the player who took it, null for a guest, or nothing to remove it. */
+async function fixShot(q, to) {
+  if (q.fixing || !shots.includes(q)) return; q.fixing = true;
+  try {
+    await q.saving;
+    if (q.id) { await players.fixShot(q.id, to); if (!to) q.id = null; }
+    else if (to) { const { id, saving, fixing, ...row } = q; await players.save(to, 'shots', row, (n) => { q.id = n; }); if (!q.id) return; } // it was a guest's. A failure has been shown
+    if (to === undefined) shots = shots.filter((p) => p !== q); else q.player = to?.id;
+    await players.load(input); drawStats(); showResult(to === undefined ? 'Shot removed' : 'Shot moved', 'none', null);
+    notice(`${to === undefined ? 'Shot removed' : `That shot is now ${to?.name ?? 'a guest'}'s`}${q.scored ? '. The game\'s score stays as it was' : ''}`, false, 5000);
+  } catch (e) { notice(`Not changed: ${e.message}`, true); } finally { q.fixing = false; }
+}
+function openLastShot() {
+  const q = latest(); if (!q || (live && !live.done)) return notice(q ? 'Wait for this shot to finish' : 'No shots yet');
+  const others = [...players.list].sort((a, b) => today.get().some((g) => g.id === b.id) - today.get().some((g) => g.id === a.id)).filter((p) => p.id !== q.player).slice(0, 11);
+  const button = (text, to) => { const b = document.createElement('button'); b.textContent = text; b.addEventListener('click', () => { closePanel('lastshot'); fixShot(q, to); }); return b; };
+  $('lastsay').textContent = shotText(q); $('dropshot').onclick = () => { closePanel('lastshot'); fixShot(q); };
+  $('lastwho').replaceChildren(...others.map((p) => button(p.name, p)), ...(q.player ? [button('Guest (not saved)', null)] : [])); $('lastshot').hidden = false; $('lastshot').querySelector('.close').focus({ focusVisible: true });
+}
+
+// ---- Ready for real pucks?
+const isFull = () => !!document.fullscreenElement || innerHeight >= screen.height - 2;
+const check = new Check({
+  setup: (path, body) => setup(path, body),
+  local: () => ({ full: isFull(), lined: !!fit, fits: !!fit && fits(fit, innerWidth, innerHeight), sound: settings.muted ? 'muted' : audioRunning() ? 'on' : 'waiting', awake: awake.on }),
+  fixes: { setup: () => actions.setup(), full: () => actions.full(), align: () => { closePanel('check'); actions.align(); }, beep: () => { unlock(); play('beep'); }, unmute: () => { actions.mute(); play('beep'); } },
+  place: (x, y) => [x / venue.imageWidth + 0.5, 1 - (y - venue.imageBottom) / venue.imageHeight],
+});
+$('checktest').addEventListener('click', () => check.test(true)); $('checkagain').addEventListener('click', () => check.test(true)); $('checkback').addEventListener('click', () => { check.test(false); $('checktest').focus({ focusVisible: true }); });
+$('checkyes').addEventListener('click', () => check.answer('yes')); $('checkno').addEventListener('click', () => check.answer('no'));
+let trouble = ''; // what is wrong with the cameras
+function camerasAre(health) {
+  const was = trouble; trouble = Object.values(health).map((h) => h.text).filter(Boolean).join('. '); $('trouble').textContent = trouble; $('trouble').hidden = !trouble;
+  if (was && !trouble && Object.keys(health).length) notice('The cameras are working again');
+}
+
 const mine = () => shots.filter((q) => q.player === players.current?.id);
 const report = new Report({ session: mine, history: async () => (players.current ? players.history() : null), name: () => players.current?.name ?? 'Guest', catchSide: () => stance?.catchSide ?? 1 });
 function drawStats() {
@@ -766,7 +811,7 @@ const actions = {
   session: () => { if (!midRound()) { leaveRound(); openSession(); } },
   align: () => { if (!midRound()) { leaveRound(); if (!document.fullscreenElement && innerHeight < screen.height - 2) actions.full(); openAlign(); } },
   picture: () => { $('picture').hidden = false; }, avatar: () => { if (!midRound()) openAvatar(); }, report: () => { if (!midRound()) report.open(); },
-  level: () => { if (!midRound()) openDifficulty(); },
+  level: () => { if (!midRound()) openDifficulty(); }, lastshot: () => openLastShot(), check: () => { if (!midRound()) { leaveRound(); check.open(); } },
   hand: () => { if (!midRound()) setHand(cycle(Object.keys(HANDS_MODE), settings.hand)); },
   adaptive: () => setAdaptive(!settings.adaptive),
   saveReplay: () => setSaveReplay(!settings.saveReplay),
@@ -793,7 +838,7 @@ const actions = {
     cleared = { player, shots: mine() }; shots = shots.filter((q) => q.player !== player); drawStats(); showResult('Ready', '', null); notice('Session stats cleared. Press R again to undo', false, 6000);
   },
 };
-const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', 9: 'oneTimer', 0: 'rebound', x: 'skate', q: 'corners', z: 'ladder', u: 'hand', i: 'adaptive', y: 'replayLast', c: 'setup', b: 'picture', v: 'avatar', l: 'align', w: 'session', h: 'report', g: 'level', s: 'spot', d: 'side', a: 'spotBack', ' ': 'go', f: 'full', o: 'monitor', e: 'export', r: 'reset', t: 'practise', p: 'players', n: 'next', m: 'mute', k: 'announcer', '-': 'quieter', '=': 'louder', '+': 'louder' };
+const keys = { 1: 'free', 2: 'timed', 3: 'shootout', 4: 'rush', 5: 'target', 6: 'quick', 7: 'match', 8: 'plan', 9: 'oneTimer', 0: 'rebound', x: 'skate', q: 'corners', z: 'ladder', u: 'hand', i: 'adaptive', y: 'replayLast', j: 'lastshot', c: 'setup', b: 'picture', v: 'avatar', l: 'align', w: 'session', h: 'report', g: 'level', s: 'spot', d: 'side', a: 'spotBack', ' ': 'go', f: 'full', o: 'monitor', e: 'export', r: 'reset', t: 'practise', p: 'players', n: 'next', m: 'mute', k: 'announcer', '-': 'quieter', '=': 'louder', '+': 'louder' };
 const ALWAYS = ['mute', 'louder', 'quieter', 'full'];
 const ARROWS = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, 1], arrowdown: [0, -1] }; // in free skate: [right, forward]
 addEventListener('keyup', (e) => pushing.delete(e.key.toLowerCase())); addEventListener('blur', () => pushing.clear());
@@ -829,8 +874,8 @@ function again() { if (match) startMatch(match.game, match.people.map((p) => p.i
 const MENU = {
   Play: [['free', 'Free shoot'], ['skate', 'Free skate'], ['timed', '60 seconds'], ['shootout', 'Shootout'], ['rush', 'Rush'], ['oneTimer', 'One-timer'], ['rebound', 'Rebounds'], ['side', () => `Wing: ${WINGS[settings.side]}`], ['match', 'Match']],
   Practice: [['target', 'Targets'], ['corners', '4 Corners'], ['ladder', 'Shrinking target'], ['quick', 'Quick release'], ['plan', 'Weekly plan'], ['report', 'My shots']],
-  Player: [['session', 'Who\'s shooting'], ['next', 'Next player'], ['players', 'Players and records'], ['avatar', 'Avatar'], ['spot', () => `From: ${SPOTS[settings.spot].label}`], ['level', () => `Goalie: ${level().label}`], ['hand', () => `Catches: ${HANDS_MODE[settings.hand]}`], ['adaptive', () => `Adaptive goalie: ${settings.adaptive ? 'on' : 'off'}`]],
-  Settings: [['replayLast', 'Replay last shot'], ['saveReplay', () => `Save replays: ${settings.saveReplay ? 'on' : 'off'}`], ['align', 'Line up picture'], ['mute', () => $('sound').textContent], ['announcer', () => `Announcer: ${announcerName()}`], ['picture', 'Picture'], ['full', 'Full screen'], ['monitor', 'TV monitor'], ['setup', 'Cameras and setup'], ['export', 'Export shots'], ['reset', () => (canRestore() ? 'Undo clearing stats' : 'Clear session stats')]],
+  Player: [['session', 'Who\'s shooting'], ['next', 'Next player'], ['lastshot', 'Fix last shot'], ['players', 'Players and records'], ['avatar', 'Avatar'], ['spot', () => `From: ${SPOTS[settings.spot].label}`], ['level', () => `Goalie: ${level().label}`], ['hand', () => `Catches: ${HANDS_MODE[settings.hand]}`], ['adaptive', () => `Adaptive goalie: ${settings.adaptive ? 'on' : 'off'}`]],
+  Settings: [['check', 'Pre-game check'], ['replayLast', 'Replay last shot'], ['saveReplay', () => `Save replays: ${settings.saveReplay ? 'on' : 'off'}`], ['align', 'Line up picture'], ['mute', () => $('sound').textContent], ['announcer', () => `Announcer: ${announcerName()}`], ['picture', 'Picture'], ['full', 'Full screen'], ['monitor', 'TV monitor'], ['setup', 'Cameras and setup'], ['export', 'Export shots'], ['reset', () => (canRestore() ? 'Undo clearing stats' : 'Clear session stats')]],
 };
 const STAYS = ['side', 'next', 'spot', 'hand', 'adaptive', 'saveReplay', 'mute', 'announcer', 'full'];
 function openGo() { $('go').hidden = false; drawGo(); $('gotop').firstElementChild.focus({ focusVisible: true }); }
@@ -843,7 +888,7 @@ function drawGo(focus) {
     const group = document.createElement('section'), head = button(title, title, () => group.querySelector('.items button:not(:disabled)')?.focus({ focusVisible: true }), 'group'), list = document.createElement('div'); list.className = 'items';
     list.append(...items.map(([id, name]) => {
       const b = button(id, typeof name === 'function' ? name() : name, STAYS.includes(id) ? () => { if (id === 'next' && round) setMode('free'); actions[id](); if (!$('go').hidden) drawGo(id); } : then(actions[id]));
-      b.disabled = busy && !['mute', 'announcer', 'full', 'picture', 'saveReplay', 'adaptive'].includes(id); if (id === mode) b.setAttribute('aria-current', 'true'); return b;
+      b.disabled = busy && !['mute', 'announcer', 'full', 'picture', 'saveReplay', 'adaptive', 'lastshot'].includes(id); if (id === mode) b.setAttribute('aria-current', 'true'); return b;
     }));
     head.disabled = !list.querySelector('button:not(:disabled)'); group.append(head, list); return group;
   }));
@@ -876,8 +921,8 @@ async function openPlanner() {
   $('startplan').disabled = false; $('startplan').focus({ focusVisible: true });
 }
 $('startplan').addEventListener('click', () => { if (!plan) return; const { steps, beat } = plan; closePanel('planner'); setMode('plan', { steps, beat }); });
-const closePanel = (id) => { if (id === 'question') return players.unask(); $(id).hidden = true; if (id === 'session') sessionStorage.setItem('snapshot.asked', 1); if (id === 'avatar') endShow(); if (id === 'align') { $('frame').hidden = true; if (saving) saveFit(); } document.activeElement?.blur(); if (starting === id) { starting = null; openStart(); } };
-for (const id of ['session', 'picture', 'align', 'avatar', 'report', 'matchup', 'planner', 'start']) $(id).querySelector('.close').addEventListener('click', () => closePanel(id));
+const closePanel = (id) => { if (id === 'question') return players.unask(); $(id).hidden = true; if (id === 'session') sessionStorage.setItem('snapshot.asked', 1); if (id === 'avatar') endShow(); if (id === 'check') check.stop(); if (id === 'align') { $('frame').hidden = true; if (saving) saveFit(); } document.activeElement?.blur(); if (starting === id) { starting = null; openStart(); } };
+for (const id of ['session', 'picture', 'align', 'avatar', 'report', 'matchup', 'planner', 'start', 'lastshot', 'check']) $(id).querySelector('.close').addEventListener('click', () => closePanel(id));
 $('menu').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (show && !ALWAYS.includes(b.dataset.act)) { if (openPanel()) closePanel('avatar'); else return leaveIntro(); } actions[b.dataset.act](); b.blur(); });
 let idle; const wake = (e) => {
   // The menu opens from the top edge, above the crossbar, so it never blocks a mouse shot.
@@ -962,6 +1007,9 @@ const managed = {
   adaptive({ on }) { if (typeof on === 'boolean') setAdaptive(on); },
   saveReplay({ on }) { if (typeof on === 'boolean') setSaveReplay(on); },
   replayLast() { actions.replayLast(); },
+  /** at: when the shot they mean was taken, in case another has come in since. to: whose it is, null for a guest; left out to remove it. */
+  fixshot({ at, to }) { const q = latest(); if (!q || q.time !== at) return notice('Another shot came in. Look again', true); if (to === undefined || to === null) return fixShot(q, to); if (byId(to)) return fixShot(q, byId(to)); },
+  check() { if (free()) { leaveRound(); check.open(); } },
   sound({ muted, volume }) { if (typeof muted === 'boolean') changeSound({ muted }); else if (volume >= 0.2 && volume <= 1) changeSound({ muted: false, volume }); },
   voice({ voice }) { if (Object.hasOwn(announcer.VOICES, voice)) { settings.announcer = voice; store('settings', settings); announcer.setVoice(voice); announcer.say('Welcome to the home of your Delaware Knights!'); } },
   reset() { actions.reset(); },
@@ -983,13 +1031,13 @@ function onAir() {
   const p = players.current;
   return {
     player: { id: p?.id ?? null, name: p?.name ?? 'Guest', number: p ? lookOf(p).number : null, picture: p?.picture || PHOTO, level: level().label, where: $('where').textContent },
-    skate: skate && [skate.x, skate.z].map((v) => +v.toFixed(1)), mode, modeLabel: match ? GAMES[match.game].label : MODES[mode], source: input, replay: !!replay, intro: !!show,
+    skate: skate && [skate.x, skate.z].map((v) => +v.toFixed(1)), mode, modeLabel: match ? GAMES[match.game].label : MODES[mode], source: input, replay: !!replay, intro: !!show, trouble,
     round: roundOf(round, mode, { timed: ROUND, planShots: PLAN_SHOTS }), match: matchOf(match, match && GAMES[match.game].label),
     last: lastShot, session: sessionOf(mine()), career: careerOf(p, (m) => players.best(p, m)), leaderboard: leaderboardOf(shots, players.list, lookOf),
     net: { halfW: NET.halfW, h: NET.h }, catchSide: stance?.catchSide ?? 1, reading: stance?.reading?.text ?? null,
     control: controlOf({
       list: players.list, waiting: players.waiting, recent: store('lately') || [], here: today.get().map((g) => g.id), goalieOf, lookOf, current: p?.id ?? null, goalie: goalieOf(p),
-      spot: skate ? null : settings.spot, side: settings.side, hand: settings.hand, adaptive: settings.adaptive, saveReplay: settings.saveReplay, canReplay: !!lastFinished && !replay && !timing(),
+      spot: skate ? null : settings.spot, side: settings.side, hand: settings.hand, adaptive: settings.adaptive, saveReplay: settings.saveReplay, canReplay: !!lastFinished && !replay && !timing(), latest: ((q) => q && { at: q.time, text: shotText(q), who: q.player ?? null })(latest()),
       busy: !!midRound(), panel: openPanel() ?? null, launch: !!show?.isLaunch, calling: !!match?.calling, practise: round?.state === 'over' && round.next ? practiceName() : null, restore: canRestore(),
       muted: settings.muted, volume: settings.volume, voice: settings.announcer, voices: announcer.VOICES, picture: settings.picture, align: $('align').hidden ? null : { corner, big, say: $('alsay').textContent }, finding: finding ? $('finding').textContent : null, question: players.question ?? null, said,
     }),
@@ -1012,9 +1060,11 @@ function connect() {
     else if (m.type === 'show') showPattern(m.what);
     else if (m.type === 'screen') { if ($('align').hidden || finding) { fit = m.screen; resize(); } }
     else if (m.type === 'venue') location.reload(); // the room was measured again in setup
+    else if (m.type === 'cameras') camerasAre(m.cameras);
+    else if (m.type === 'unseen' && check.testing) check.unseen();
     else if (m.type === 'unseen') showResult('Shot not located', 'none', m.speed);
   };
-  ws.onclose = () => { link.className = 'bad'; link.textContent = 'Tracker disconnected'; setTimeout(connect, 1500); };
+  ws.onclose = () => { camerasAre({}); link.className = 'bad'; link.textContent = 'Tracker disconnected'; setTimeout(connect, 1500); };
 }
 
 reposition(); drawStats(); connect(); startLaunchIntro();

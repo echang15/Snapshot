@@ -13,7 +13,7 @@ class FakeCameras:
         self.cfg, self.fps, self.scene, self.broken, self.open_now, self.exposures = cfg, fps, "tarp", False, 0, []
         self.world = SyntheticVenue(config.venue_m(cfg))
         self.world.cams["tarp"].k1 = 0.0
-        self.shot, self.boards = None, None
+        self.shot, self.boards, self.unplugged = None, None, set()
         cam = self.world.cams["tarp"]
         self.corners = cam.project([(x, y, 0) for x, y in config.image_corners_m(cfg)])[0]
         w, h = calibrate.PATTERN
@@ -29,11 +29,12 @@ class FakeCameras:
         self.projected = cv2.warpPerspective(calibrate.pattern_image(), M, (1280, 720), borderValue=90)
 
     def open(self, spec):
-        if self.broken:
+        name = next((k for k, s in self.cfg["cameras"].items() if s["index"] == spec["index"]), "tarp")
+        if self.broken or name in self.unplugged:
             raise SystemExit(f"Camera {spec['index']} did not open.")
         self.open_now += 1
         self.exposures.append(spec.get("exposure"))
-        return _Capture(self, next((k for k, s in self.cfg["cameras"].items() if s["index"] == spec["index"]), "tarp"))
+        return _Capture(self, name)
 
     def find(self, limit=8):
         return [(0, cv2.cvtColor(self.pattern, cv2.COLOR_GRAY2BGR)), (2, np.full((480, 640, 3), 80, np.uint8))]
@@ -52,10 +53,13 @@ class FakeCameras:
 
 class _Capture:
     def __init__(self, cams, name):
-        self.name, self.cams, self.n, self.next = name, cams, 0, time.perf_counter()
+        self.name, self.cams, self.n, self.next, self.released = name, cams, 0, time.perf_counter(), False
 
     def read(self):
         c = self.cams
+        if self.name in c.unplugged:
+            time.sleep(0.01)
+            return False, None
         self.next = max(self.next + 1 / c.fps, time.perf_counter() - 0.05)
         time.sleep(max(0, self.next - time.perf_counter()))
         self.n += 1
@@ -71,4 +75,5 @@ class _Capture:
         return True, c.world.frame("tarp", time.perf_counter(), c.shot)
 
     def release(self):
-        self.cams.open_now -= 1
+        self.cams.open_now -= not self.released
+        self.released = True

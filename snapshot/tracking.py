@@ -530,6 +530,13 @@ class ShotPipeline:
                 self._since[name], self._frames[name] = t, 0
         return self.trackers[name].process(gray, t)
 
+    def restart(self, name):
+        """The camera was away: forget what it saw before. Call from that camera's thread."""
+        tracker = self.trackers[name]
+        tracker.tracks = []
+        if hasattr(tracker, "detect"):
+            tracker.detect.background = None
+
     def fuse(self, found, now):
         if isinstance(found, Release):
             self.fuser.release(found)

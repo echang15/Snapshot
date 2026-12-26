@@ -1,9 +1,12 @@
+import os
+import sqlite3
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from snapshot import players
 from snapshot.players import Invalid, Store
 
 SETUP = {"source": "camera", "mode": "free", "goalie": "junior", "distance": 18, "spot": "front"}
@@ -265,3 +268,47 @@ def test_joining_from_the_roster(store, team):
         with pytest.raises(Invalid):
             store.join(key, same)
     assert len(store.players("camera")) == 2
+
+
+def test_a_shot_can_be_removed_or_given_to_someone_else(store):
+    a, b = store.add("Ann"), store.add("Ben")
+    shoot(store, a, "goal", 50)
+    row = {"source": "camera", "mode": "free", "goalie": "college", "distance": 18, "spot": "front", "x": 0, "y": 1, "result": "goal", "part": ""}
+    wrong = store.add_shot(a, {**row, "mph": 99})
+    store.move_shot(wrong, b)
+    assert store.player(a, "camera")["hardest"] == 50 and store.player(b, "camera")["hardest"] == 99
+    for who in (999, "1", None, True):
+        with pytest.raises(Invalid):
+            store.move_shot(wrong, who)
+    store.remove_shot(wrong)
+    assert store.player(b, "camera")["shots"] == 0 and store.player(a, "camera")["shots"] == 1
+    for again in (lambda: store.remove_shot(wrong), lambda: store.move_shot(wrong, a)):
+        with pytest.raises(Invalid):
+            again()
+
+
+def test_backups(tmp_path):
+    path = tmp_path / "snapshot.db"
+    assert players.backup(path) is None  # nothing to copy yet
+    s = Store(path)
+    s.add("Ann")
+    first = players.backup(path)
+    copy = Store(first)
+    assert [p["name"] for p in copy.players("camera")] == ["Ann"]
+    copy.db.close()
+    assert players.backup(path) is None  # nothing new
+    folder = tmp_path / "backups"
+    for i in range(12):
+        (folder / f"snapshot-2020-01-{i + 1:02}-000000.db").write_bytes(b"old")
+    os.utime(first, (1, 1))
+    first.replace(folder / "snapshot-2020-02-01-000000.db")
+    s.add("Ben")
+    newest = players.backup(path)
+    kept = sorted(folder.glob("*"))
+    assert len(kept) == 10 and kept[-1] == newest and kept[0].name == "snapshot-2020-01-05-000000.db"
+    s.db.close()
+    path.write_bytes(b"not a database, " * 500)
+    os.utime(path, (4e9, 4e9))
+    with pytest.raises(sqlite3.DatabaseError):
+        players.backup(path)
+    assert sorted(folder.glob("*")) == kept  # the good copies are all still there

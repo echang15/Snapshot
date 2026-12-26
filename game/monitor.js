@@ -1,6 +1,7 @@
 // The monitor page: a TV-style picture of who is shooting, their round and their records, for a second screen.
 // The game sends what is happening (see onair.js); this draws it. The Manage panel (manage.js) sends back what to do.
 import { manager } from './manage.js';
+import { Awake } from './awake.js';
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const SVG = 'http://www.w3.org/2000/svg', svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
@@ -148,8 +149,9 @@ function goal(s) {
   clearTimeout(goal.timer); goal.timer = setTimeout(() => { g.hidden = true; }, 3000);
 }
 
+const awake = new Awake();
 function draw(s) {
-  controls.update(s);
+  controls.update(s); if (s) awake.touch(); $('trouble').textContent = s?.trouble ?? ''; $('trouble').hidden = !s?.trouble;
   $('tv').classList.toggle('off', !s);
   if (!s) { $('slatesay').textContent = 'Waiting for the game'; was = null; return; }
   const fresh = !!was && s.last.seq !== was.last.seq && s.player.id === was.player.id;

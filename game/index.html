@@ -140,6 +140,23 @@
     <div id="groups"></div>
     <p>Clicker: Next &#9654; moves, &#9664; Back chooses. Pick a group, then what you want in it.</p>
   </section>
+  <section id="lastshot" hidden aria-label="Fix the last shot">
+    <header><h1>Fix the last shot</h1><button class="close">Leave it as it is</button></header>
+    <p id="lastsay"></p>
+    <div class="row"><button id="dropshot">Remove it: it wasn't a real shot</button></div>
+    <h2>Someone else took it</h2><div class="row" id="lastwho"></div>
+  </section>
+  <section id="check" hidden aria-label="Pre-game check">
+    <div class="list">
+      <header><h1>Pre-game check</h1><button class="close">Close (Esc)</button></header>
+      <ul id="checks"></ul>
+      <p id="checksay" aria-live="polite"></p>
+      <div class="row"><button id="checktest" class="gold">Take a test shot</button></div>
+    </div>
+    <div class="shoot"><p id="checkask" aria-live="polite"></p><div class="row"><button id="checkyes" class="gold">Yes</button><button id="checkno">No, it's off</button><button id="checkagain">Shoot again</button><button id="checkback">Back to the list</button></div></div>
+  </section>
+  <div id="landed" hidden aria-hidden="true"></div>
+  <div id="trouble" hidden role="alert"></div>
   <img id="pattern" hidden src="data:," alt="Calibration markers">
   <nav id="menu">
     <button data-act="menu"><b>Esc</b> Menu</button>

@@ -11,6 +11,7 @@ from . import roster
 from .config import ROOT
 
 DB = ROOT / "data" / "snapshot.db"
+KEEP = 10  # backups
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS players (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS shots (
@@ -44,6 +45,35 @@ class Invalid(ValueError):
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def backup(path=DB, keep=KEEP):
+    """Copies the records to data/backups, unless nothing has changed since the last copy, and keeps the latest few.
+    Returns the new copy's path, or None. A damaged file is never copied, so it can't push out the good ones."""
+    folder = path.parent / "backups"
+    if not path.exists():
+        return None
+    old = sorted(folder.glob("snapshot-*.db"))
+    if old and old[-1].stat().st_mtime >= path.stat().st_mtime:
+        return None
+    folder.mkdir(exist_ok=True)
+    new, part = folder / f"snapshot-{datetime.now():%Y-%m-%d-%H%M%S}.db", folder / "unfinished.tmp"
+    part.unlink(missing_ok=True)
+    source = sqlite3.connect(path)
+    try:
+        if source.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise sqlite3.DatabaseError("the records file is damaged")
+        copy = sqlite3.connect(part)
+        try:
+            source.backup(copy)
+        finally:
+            copy.close()
+    finally:
+        source.close()
+    part.replace(new)
+    for extra in [p for p in old if p != new][:max(0, len(old) + 1 - keep)]:
+        extra.unlink()
+    return new
 
 
 def number(d, key, low, high, optional=False):
@@ -149,18 +179,36 @@ class Store:
                "spot": choice(d, "spot", SPOTS), **extra}
         try:
             with self.db:
-                self.db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+                return self.db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values())).lastrowid
         except sqlite3.IntegrityError:
             raise Invalid("That player no longer exists") from None
 
     def add_shot(self, player_id, d):
+        """Returns the shot's id, for move_shot and remove_shot."""
         part = d.get("part") or ""
         if not isinstance(part, str) or len(part) > 20:
             raise Invalid("Bad part")
-        self._insert("shots", player_id, d, {
+        return self._insert("shots", player_id, d, {
             "x": number(d, "x", -50, 50), "y": number(d, "y", -50, 50), "mph": number(d, "mph", 0, 150, optional=True),
             "result": choice(d, "result", RESULTS), "part": part,
             "release": number(d, "release", 0, 10, optional=True)})
+
+    def move_shot(self, shot_id, player_id):
+        """Gives a shot to the player who really took it."""
+        if type(player_id) is not int:
+            raise Invalid("Bad player")
+        try:
+            with self.db:
+                changed = self.db.execute("UPDATE shots SET player_id = ? WHERE id = ?", (player_id, shot_id)).rowcount
+        except sqlite3.IntegrityError:
+            raise Invalid("That player no longer exists") from None
+        if not changed:
+            raise Invalid("That shot is no longer saved")
+
+    def remove_shot(self, shot_id):
+        with self.db:
+            if not self.db.execute("DELETE FROM shots WHERE id = ?", (shot_id,)).rowcount:
+                raise Invalid("That shot is no longer saved")
 
     def add_round(self, player_id, d):
         extra = {k: int(number(d, k, 0, 1e6)) for k in ("score", "goals", "shots")}

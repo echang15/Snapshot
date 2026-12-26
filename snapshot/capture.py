@@ -5,6 +5,7 @@ import threading
 import time
 
 import cv2
+import numpy as np
 
 from .config import ROOT, cameras
 from .tracking import FrameClock
@@ -54,38 +55,104 @@ def list_cameras():
         print("No cameras found.")
 
 
-class CameraThread(threading.Thread):
-    """Reads one camera and hands each grayscale frame to `on_frame(name, gray, time)`."""
+def glance(gray):
+    """A tiny copy of the picture, to tell later whether the camera still sees the same thing."""
+    return cv2.resize(gray, (32, 18), interpolation=cv2.INTER_AREA).astype(np.float32)
 
-    def __init__(self, name, spec, on_frame):
+
+def same_view(a, b):
+    """Whether two glances show the same scene. Pictures with nothing in them can't be told apart, so they count as the same."""
+    a, b = a - a.mean(), b - b.mean()
+    if min(a.std(), b.std()) < 2:
+        return True
+    return float((a * b).mean() / (a.std() * b.std())) > 0.5
+
+
+class CameraThread(threading.Thread):
+    """Reads one camera and hands each grayscale frame to `on_frame(name, gray, time)`. If the camera goes away it keeps
+    trying to open it again; `on_back(name)` is called when it returns, before its first frame."""
+
+    GONE, RETRY = 1.0, 2.0  # s without a frame before the camera counts as gone, and between tries to open it again
+
+    def __init__(self, name, spec, on_frame, on_back=lambda name: None):
         super().__init__(daemon=True, name=f"camera-{name}")
-        self.camera, self.spec, self.on_frame = name, spec, on_frame
+        self.camera, self.spec, self.on_frame, self.on_back = name, spec, on_frame, on_back
         self.cap = open_camera(spec)
         self.stop = threading.Event()
-        self.fps = 0.0
+        self.fps, self.slow, self.moved = 0.0, False, False  # moved: it came back seeing something else
+        self.seen = time.perf_counter()  # when the last frame came
+
+    def health(self):
+        """How the camera is doing, for the game to show. text: what to tell the players, if anything."""
+        name, want = f"The {self.camera} camera", self.spec["fps"]
+        if time.perf_counter() - self.seen > self.GONE + (2 if not self.fps else 0):  # some take a while to start
+            state, text = "lost", f"{name} has stopped. Check its cable. It reconnects by itself"
+        elif self.moved:
+            state, text = "moved", f"{name} is back but sees something different. Take a test shot, and calibrate it again if that is off"
+        elif self.slow:
+            state, text = "slow", f"{name} is slow: {self.fps:.0f} frames a second, not {want}. Speeds will be less accurate"
+        else:
+            state, text = "ok" if self.fps else "starting", None
+        return {"state": state, "fps": round(self.fps), "want": want, "text": text}
+
+    def _reopen(self):
+        """Tries until the camera gives a picture again. Returns whether it did; False means we were asked to stop."""
+        self.cap.release()
+        while not self.stop.wait(self.RETRY):
+            try:
+                self.cap = open_camera(self.spec)
+            except SystemExit:
+                continue
+            for _ in range(20):
+                if self.stop.is_set():
+                    return False
+                if self.cap.read()[0]:
+                    return True
+                time.sleep(0.05)
+            self.cap.release()
+        return False
 
     def run(self):
+        try:
+            self._read()
+        finally:
+            self.cap.release()
+
+    def _read(self):
         clock, warned = FrameClock(self.spec["fps"]), False
-        since, n, failures = time.perf_counter(), 0, 0
+        since, n, view, check = time.perf_counter(), 0, None, 0  # check: frames until a returned camera's view is compared
         while not self.stop.is_set():
             ok, frame = self.cap.read()
             now = time.perf_counter()
             if not ok:
-                failures += 1
-                if failures == 30:
-                    print(f"\n*** The {self.camera} camera stopped sending frames. Check its cable, then restart.")
-                time.sleep(0.02)
+                if now - self.seen > self.GONE:
+                    print(f"\n*** The {self.camera} camera stopped sending frames. Check its cable. Trying to reconnect...")
+                    if not self._reopen():
+                        return
+                    print(f"\n*** The {self.camera} camera is back.")
+                    clock, check = FrameClock(self.spec["fps"]), 15  # the first pictures can be dark
+                    since, n = time.perf_counter(), 0
+                    self.seen = since
+                    self.on_back(self.camera)
+                else:
+                    time.sleep(0.02)
                 continue
-            failures = 0
+            self.seen = now
+            if check:
+                check -= 1
+                if not check and view is not None:
+                    self.moved = not same_view(view, glance(to_gray(frame)))
             self.on_frame(self.camera, to_gray(frame), clock.stamp(now))
             n += 1
             if now - since > 3:
                 self.fps, since, n = n / (now - since), now, 0
+                self.slow = self.fps < (0.9 if self.slow else 0.85) * self.spec["fps"]
+                if not check and not self.moved:
+                    view = glance(to_gray(frame))
                 if self.fps < 0.85 * self.spec["fps"] and not warned:
                     warned = True
                     print(f"\n*** The {self.camera} camera is running at {self.fps:.0f} fps, not {self.spec['fps']}. "
                           "Speeds will be less accurate. Use a USB 3 port per camera and a shorter exposure.")
-        self.cap.release()
 
 
 def record(cfg, name, seconds):

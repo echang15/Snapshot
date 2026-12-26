@@ -44,8 +44,8 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #notice.bad { background: #b3261e; color: #fff; font-size: calc(1.8 * var(--u)); }
 #players { position: absolute; inset: 5% 2.5%; z-index: 2; padding: 2%; overflow: auto; background: rgb(3 24 14); border-radius: calc(.4 * var(--u)); font-size: calc(1.7 * var(--u)); }
 #notice[hidden], #players[hidden], #difficulty[hidden], #empty[hidden], #table[hidden] { display: none; }
-:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8em; }
-:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) h1 { font-size: 1.9em; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start, #lastshot, #check) header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8em; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start, #lastshot, #check) h1 { font-size: 1.9em; }
 #players table { width: 100%; border-collapse: collapse; }
 #players th { color: #bfe0cd; font-weight: 500; font-size: .82em; text-align: right; padding: .2em .6em; vertical-align: bottom; }
 #players td { text-align: right; padding: .4em .6em; border-top: 1px solid rgb(255 255 255 / .12); font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -53,8 +53,8 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #players th#here, #players th#here2 { text-align: center; color: #feb81c; }
 #players td small { display: block; font-size: .7em; font-weight: 500; color: #bfe0cd; }
 #players tr.on { background: rgb(254 184 28 / .16); } #players .lead { color: #5fe08a; }
-:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) button, #players input { font: inherit; color: inherit; background: #0c5230; border: 0; border-radius: .25em; padding: .3em .7em; }
-:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) button { cursor: pointer; } :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) button:hover { background: #1a6b42; } :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start) :focus-visible { outline: 2px solid #feb81c; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start, #lastshot, #check) button, #players input { font: inherit; color: inherit; background: #0c5230; border: 0; border-radius: .25em; padding: .3em .7em; }
+:is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start, #lastshot, #check) button { cursor: pointer; } :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start, #lastshot, #check) button:hover { background: #1a6b42; } :is(#players, #difficulty, #picture, #report, #matchup, #planner, #go, #avatar, #align, #session, #question, #start, #lastshot, #check) :focus-visible { outline: 2px solid #feb81c; }
 #players .pick { font-weight: 700; } #players .remove { background: none; color: #bfe0cd; font-size: .8em; font-weight: 500; }
 #add { margin-top: 1em; } #error { color: #ff9c94; } #kind { color: #bfe0cd; margin-top: .8em; font-size: .85em; }
 #where { color: #bfe0cd; margin: -.2em 0 .5em; }
@@ -107,17 +107,17 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #aim[hidden], #wipe[hidden], #picture h2 { margin: .9em 0 .4em; font-size: 1.1em; } #fx { flex-wrap: wrap; margin-bottom: .4em; } #fx button[aria-pressed=true] { background: #feb81c; color: #1c1206; font-weight: 700; } #fps { font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; margin: .5em 0; }
 #picture[hidden], #report[hidden], #days[hidden] { display: none; }
 /* Match, practice plan and the clicker's menu. */
-:is(#matchup, #planner, #go) { position: absolute; left: 22%; right: 22%; top: 9%; z-index: 2; padding: 2%; background: rgb(3 24 14 / .96); border-radius: calc(.4 * var(--u)); font-size: calc(1.8 * var(--u)); max-height: 86%; overflow: auto; }
-:is(#matchup, #planner, #go) :is(p, h2) { margin: .7em 0; line-height: 1.3; } :is(#matchup, #planner) .row { flex-wrap: wrap; } :is(#matchup, #planner, #go) p { color: #d3e9dc; }
-:is(#matchup, #planner, #go) button.gold, :is(#games, #lineup) button[aria-pressed=true] { background: #feb81c; color: #1c1206; font-weight: 700; } #startmatch:disabled { opacity: .45; cursor: default; }
+:is(#lastshot, #check, #matchup, #planner, #go) { position: absolute; left: 22%; right: 22%; top: 9%; z-index: 2; padding: 2%; background: rgb(3 24 14 / .96); border-radius: calc(.4 * var(--u)); font-size: calc(1.8 * var(--u)); max-height: 86%; overflow: auto; }
+:is(#lastshot, #check, #matchup, #planner, #go) :is(p, h2) { margin: .7em 0; line-height: 1.3; } :is(#matchup, #planner) .row { flex-wrap: wrap; } :is(#lastshot, #check, #matchup, #planner, #go) p { color: #d3e9dc; }
+:is(#lastshot, #check, #matchup, #planner, #go) button.gold, :is(#games, #lineup) button[aria-pressed=true] { background: #feb81c; color: #1c1206; font-weight: 700; } #startmatch:disabled { opacity: .45; cursor: default; }
 #plansteps { padding-left: 1.3em; } #plansteps li { padding: .3em 0; } #plansteps b { font-size: 1.2em; } #planbeat { font-size: 1.2em; font-weight: 700; }
 #planpast { display: flex; gap: 1.6em; color: #bfe0cd; } #planpast b { display: block; color: #f3f6f8; font-size: 1.3em; line-height: 1.1; }
 #go { left: 9%; right: 9%; top: 12%; } #gotop button { font-size: 1.1em; padding: .4em .9em; }
 #groups { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1em; align-items: start; } #groups .items { display: grid; gap: .35em; margin-top: .4em; }
 #go #groups button { width: 100%; text-align: left; } #go .items button { display: flex; justify-content: space-between; align-items: center; gap: .5em; padding: .42em .7em; line-height: 1.15; } #go button:disabled { opacity: .35; cursor: default; }
 #go .group { background: none; border-bottom: calc(.2 * var(--u)) solid #feb81c; border-radius: 0; padding: .1em .1em .15em; font-size: 1.15em; font-weight: 800; font-style: italic; text-transform: uppercase; } #go [aria-current] { box-shadow: inset calc(.35 * var(--u)) 0 #feb81c; }
-#go kbd { font: inherit; font-size: .8em; color: #ffd062; margin-left: .5em; } :is(#matchup, #planner, #go) button:focus-visible { outline: calc(.35 * var(--u)) solid #fff; outline-offset: calc(-.1 * var(--u)); }
-:is(#matchup, #planner, #go, #avatar, #align, #session, #question, #frame, #intro, #light, #pattern, #versus, dl *)[hidden] { display: none; }
+#go kbd { font: inherit; font-size: .8em; color: #ffd062; margin-left: .5em; } :is(#lastshot, #check, #matchup, #planner, #go) button:focus-visible { outline: calc(.35 * var(--u)) solid #fff; outline-offset: calc(-.1 * var(--u)); }
+:is(#lastshot, #check, #matchup, #planner, #go, #avatar, #align, #session, #question, #frame, #intro, #light, #pattern, #versus, dl *)[hidden] { display: none; }
 #versus div { display: grid; grid-template-columns: 1fr auto; gap: 0 .5em; padding: .3em .35em; border-bottom: 1px solid rgb(255 255 255 / .12); } #versus b { overflow-wrap: anywhere; line-height: 1.1; } #versus .on { background: rgb(254 184 28 / .22); } #versus .out { opacity: .45; }
 #versus small { grid-column: 1 / -1; letter-spacing: .12em; color: #bfe0cd; } #right.vs > :not(#versus) { display: none; }
 /* Quick release: the edge of the picture is the light. */
@@ -199,3 +199,13 @@ h2 { font-size: .95em; font-weight: 800; font-style: italic; text-transform: upp
 #flash.white { background: #fff; }
 #netmap .mph { font-size: 10px; fill: #feb81c; font-weight: 700; }
 #netmap .silhouette { fill: rgba(255, 255, 255, .11); stroke: rgba(255, 255, 255, .20); stroke-width: 1.2; pointer-events: none; }
+
+/* Fixing the last shot, the pre-game check and camera trouble */
+#lastshot { z-index: 4; } #lastshot .row { flex-wrap: wrap; } #lastsay { font-size: 1.2em; font-weight: 700; }
+#check { z-index: 4; } #check .shoot, #check.test .list { display: none; } #check.test .shoot { display: block; } #check [hidden] { display: none; }
+#check.test { top: 1.5%; left: 14%; right: 14%; padding: 1% 1.6%; } #check.test p { margin: 0 0 .5em; font-weight: 700; color: #fff; }
+#checks { list-style: none; margin: 0; padding: 0; } #checks li { display: grid; grid-template-columns: 1.4em 7.5em 1fr auto; align-items: center; gap: .5em; min-height: 2.3em; border-bottom: 1px solid rgb(255 255 255 / .12); line-height: 1.2; }
+#checks i { width: .9em; height: .9em; border-radius: 50%; background: #5fe08a; } #checks .warn i { background: #feb81c; border-radius: .15em; } #checks .bad i { background: #ff5a4f; border-radius: 0; transform: rotate(45deg) scale(.85); } #checks span { color: #d3e9dc; } #checksay { font-weight: 700; }
+#landed { position: absolute; z-index: 3; width: calc(7 * var(--u)); height: calc(7 * var(--u)); transform: translate(-50%, -50%); pointer-events: none; border: calc(.4 * var(--u)) solid #feb81c; border-radius: 50%; background: linear-gradient(#feb81c, #feb81c) center / 100% calc(.3 * var(--u)) no-repeat, linear-gradient(#feb81c, #feb81c) center / calc(.3 * var(--u)) 100% no-repeat; box-shadow: 0 0 0 calc(.2 * var(--u)) #06331d; }
+#trouble { position: absolute; z-index: 5; left: 50%; bottom: 9%; transform: translateX(-50%); max-width: 76%; padding: .35em .8em; border-radius: .2em; background: #b3261e; color: #fff; font-size: calc(1.9 * var(--u)); font-weight: 700; line-height: 1.25; text-align: center; pointer-events: none; }
+#trouble[hidden], #landed[hidden] { display: none; }

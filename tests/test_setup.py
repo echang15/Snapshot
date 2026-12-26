@@ -5,6 +5,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -23,6 +24,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CONFIG", tmp_path / "config.json")
     monkeypatch.setattr(config, "CALIBRATION", tmp_path / "calibration.json")
     cfg = copy.deepcopy(CFG)
+    cfg["cameras"]["side"]["enabled"] = False  # whatever this computer's own setup is
     cams = FakeCameras(cfg)
     monkeypatch.setattr(capture, "open_camera", cams.open)
     monkeypatch.setattr(capture, "find_cameras", cams.find)
@@ -282,3 +284,57 @@ def test_measure_lag_ms_bounds():
     assert measure_lag_ms([-5.0, 0.0, 2.0]) == 0
     assert measure_lag_ms([700.0, 620.0, 580.0]) == 500
 
+
+
+def test_a_camera_that_is_unplugged_comes_back(rig, monkeypatch):
+    cfg, cams = rig
+    monkeypatch.setattr(capture.CameraThread, "GONE", 0.3)
+    monkeypatch.setattr(capture.CameraThread, "RETRY", 0.1)
+    calibrate.save_plane(cfg, "tarp", cams.world.calibration(("tarp",))["tarp"])
+
+    async def state(ws, want):
+        while (m := await heard(ws, "cameras"))["cameras"].get("tarp", {}).get("state") != want:
+            pass
+        return m["cameras"]["tarp"]
+
+    async def steps(call, ws, tracking):
+        await call("POST", "/source", {"source": "cameras"})
+        await state(ws, "ok")
+        cams.unplugged.add("tarp")
+        assert "cable" in (await state(ws, "lost"))["text"]
+        assert (await call("GET", ""))["health"]["tarp"]["state"] == "lost"
+        cams.unplugged.clear()
+        assert (await state(ws, "ok"))["text"] is None
+        await asyncio.sleep(0.5)
+        cams.shot = cams.world.shot(0.5, 0.8, 50, time.perf_counter() + 0.3)
+        hit = await heard(ws, "shot")
+        assert abs(hit["x"] - 0.5) < 0.08 and abs(hit["y"] - 0.8) < 0.08, hit
+        cams.unplugged.add("tarp")
+        await state(ws, "lost")
+        await call("POST", "/source", {"source": "mouse"})  # turning them off while one is away
+        assert cams.open_now == 0 and tracking.health() == {}
+    drive(cfg, steps)
+
+
+def test_a_different_view_is_noticed():
+    a = np.tile(np.linspace(0, 200, 1280, dtype=np.uint8), (720, 1))
+    look = capture.glance
+    assert capture.same_view(look(a), look(np.clip(a * 0.7 + 20, 0, 255).astype(np.uint8)))
+    assert not capture.same_view(look(a), look(a[:, ::-1]))
+    assert capture.same_view(look(a), look(np.zeros_like(a)))
+
+
+def test_fixing_a_shot_over_the_web(rig):
+    cfg, _ = rig
+
+    async def main():
+        hub, store = Hub("mouse"), Store(":memory:")
+        async with TestClient(TestServer(make_app(cfg, hub, Tracking(cfg, hub), store))) as c:
+            a, b = store.add("Ann"), store.add("Ben")
+            row = {"source": "mouse", "mode": "free", "goalie": "college", "distance": 18, "spot": "front", "x": 0, "y": 1, "mph": 60, "result": "goal", "part": ""}
+            saved = (await (await c.post(f"/api/players/{a}/shots", json=row)).json())["saved"]
+            assert (await c.patch(f"/api/shots/{saved}", json={"player": b})).status == 200
+            assert store.player(b, "mouse")["shots"] == 1 and store.player(a, "mouse")["shots"] == 0
+            assert (await c.delete(f"/api/shots/{saved}")).status == 200
+            assert (await c.delete(f"/api/shots/{saved}")).status == 400
+    asyncio.run(main())

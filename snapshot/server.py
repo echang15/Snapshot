@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import sqlite3
 import threading
 import time
 import webbrowser
@@ -12,7 +13,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from . import calibrate, capture, config, roster
 from .bench import Bench, set_screen, change_settings, settings
 from .config import MPH, ROOT
-from .players import Invalid, Store
+from .players import Invalid, Store, backup
 from .tracking import ShotPipeline
 from .voice import Voice
 
@@ -21,6 +22,7 @@ class Hub:
     def __init__(self, source):
         self.source, self.clients, self.loop = source, {}, None  # clients: {connection: which page it is}
         self.showing = None  # "pattern" while the game screen shows the calibration pattern, "whole" when it fills the screen unbent
+        self.cameras = {}  # how each camera in play is doing, see CameraThread.health
         self.on_air = None  # what the game last said is happening, for the monitor page
 
     def send(self, message):
@@ -44,6 +46,12 @@ class Hub:
             self.showing = what
             self.send({"type": "show", "what": what})
 
+    def set_cameras(self, health):
+        """Tells the game when a camera stops, slows down or comes back."""
+        old, self.cameras = self.cameras, health
+        if {k: h["state"] for k, h in old.items()} != {k: h["state"] for k, h in health.items()}:
+            self.send({"type": "cameras", "cameras": health})
+
     def hello(self):
         return {"type": "hello", "source": self.source, "show": self.showing}
 
@@ -52,6 +60,8 @@ class Hub:
         await ws.prepare(request)
         page = self.clients[ws] = request.query.get("page", "game")
         await ws.send_json(self.hello())
+        if self.cameras:
+            await ws.send_json({"type": "cameras", "cameras": self.cameras})
         if page == "monitor" and self.on_air:
             await ws.send_json(self.on_air)
         # The game says what is on screen, for the monitor, and the monitor tells the game what to do. Another web site's page can do neither.
@@ -111,7 +121,7 @@ class Tracking:
     """The cameras looking for shots. Can be turned on and off while the game runs."""
 
     def __init__(self, cfg, hub):
-        self.cfg, self.hub, self.threads, self.pipe = cfg, hub, [], None
+        self.cfg, self.hub, self.threads, self.pipe, self.over = cfg, hub, [], None, threading.Event()
 
     def start(self):
         self.stop()
@@ -127,7 +137,7 @@ class Tracking:
         threads = []
         try:
             for k, spec in config.cameras(self.cfg).items():
-                threads.append(capture.CameraThread(k, spec, on_frame))
+                threads.append(capture.CameraThread(k, spec, on_frame, pipe.restart))
         except SystemExit:
             for th in threads:
                 th.cap.release()
@@ -136,14 +146,26 @@ class Tracking:
         self.threads = threads
         for th in threads:
             th.start()
+        self.over = threading.Event()
+        threading.Thread(target=self._watch, args=(self.over,), daemon=True).start()
+
+    def _watch(self, over):
+        """Looks from outside, because a camera's own thread can be stuck waiting for it."""
+        while not over.wait(0.5):
+            self.hub.set_cameras(self.health())
+
+    def health(self):
+        return {th.camera: th.health() for th in self.threads}
 
     def stop(self):
+        self.over.set()
         for th in self.threads:
             th.stop.set()
         for th in self.threads:
             th.join(3)
         self.threads = []
         self.pipe = None
+        self.hub.set_cameras({})
 
     def diagnostics(self):
         return self.pipe.diagnostics() if self.pipe else None
@@ -254,7 +276,7 @@ def setup_routes(cfg, hub, tracking):
         bench.stop()
 
     def state():
-        return {**settings(cfg), "source": hub.source, "bench": bench.status(), "diagnostics": tracking.diagnostics(),
+        return {**settings(cfg), "source": hub.source, "bench": bench.status(), "diagnostics": tracking.diagnostics(), "health": tracking.health(),
                 "games": sum(page == "game" for page in hub.clients.values()), "showing": hub.showing}
 
     async def read(_):
@@ -370,8 +392,16 @@ def player_routes(store):
 
     async def shot(request):
         d = await body(request)
-        store.add_shot(pid(request), d)
-        return web.json_response(store.player(pid(request), d["source"]))
+        saved = store.add_shot(pid(request), d)
+        return web.json_response({**store.player(pid(request), d["source"]), "saved": saved})
+
+    async def move_shot(request):
+        store.move_shot(pid(request), (await body(request)).get("player"))
+        return web.json_response({})
+
+    async def remove_shot(request):
+        store.remove_shot(pid(request))
+        return web.json_response({})
 
     async def history(request):
         return web.json_response(store.history(pid(request), source(request)))
@@ -404,6 +434,7 @@ def player_routes(store):
     return [web.get("/api/players", listing), web.post("/api/players", add), web.patch(one, change), web.delete(one, remove),
             web.post(one + "/shots", shot), web.get(one + "/shots", history), web.post(one + "/rounds", finished_round), web.get(one + "/rounds", rounds),
             web.get(one + r"/versus/{other:\d+}", versus), web.get("/api/shots.csv", export),
+            web.patch(r"/api/shots/{id:\d+}", move_shot), web.delete(r"/api/shots/{id:\d+}", remove_shot),
             web.get("/api/roster", team), web.get(r"/roster/{key:[a-z0-9-]+}.jpg", picture)]
 
 
@@ -464,10 +495,21 @@ def make_app(cfg, hub, tracking, store, voice=None):
     return app
 
 
+def open_records():
+    """The players' records, copied first. A failed copy doesn't stop the game."""
+    try:
+        made = backup()
+        if made:
+            print(f"Records backed up to {made}")
+    except (OSError, sqlite3.Error) as e:
+        print(f"*** The records could not be backed up: {e}")
+    return Store()
+
+
 def serve(cfg, source, clip=None, open_browser=True, store=None, page="/"):
     hub = Hub(source)
     tracking = Tracking(cfg, hub)
-    app = make_app(cfg, hub, tracking, store or Store())
+    app = make_app(cfg, hub, tracking, store or open_records())
     if source == "cameras":
         try:
             tracking.start()

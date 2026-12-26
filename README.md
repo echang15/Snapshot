@@ -23,10 +23,16 @@ Press `Esc` for the menu, or move the mouse to the top edge for the things you c
 |---|---|
 | Play | `1` free shoot, `2` 60 seconds, `3` shootout, `4` rush, `D` which side rushes come from, `7` match |
 | Practice | `T` practise the corner the last round suggests, `5` targets, `6` quick release, `8` weekly plan, `H` my shots |
-| Player | `W` who's shooting, `N` next shooter, `P` players and records, `V` avatar, `S`/`A` next/previous shooting spot, `G` difficulty |
+| Player | `W` who's shooting, `N` next shooter, `J` fix the last shot, `P` players and records, `V` avatar, `S`/`A` next/previous shooting spot, `G` difficulty |
 | Settings | `L` line up the picture, `M` mute, `-`/`+` volume, `K` announcer, `B` picture, `F` full screen, `O` TV monitor, `C` cameras and setup, `E` export every shot as CSV, `R` clear this session's stats (again to undo) |
 
 `Space` gets on with it: starts a rush early, skips a replay or plays again. During a round the number keys ask for a second press before leaving it.
+
+**Pre-game check** (in the menu under Settings, or on the monitor under **Manage → Setup**) shows whether the cameras, calibration, picture, sound and screen are ready.
+Then take a test shot: a gold cross shows where the tracker saw it land. Test shots aren't saved.
+
+If a camera stops or slows down, a red message says so on the game and the monitor. A camera that was unplugged is picked up again by itself when it's back.
+If it then sees something different, for example because it was knocked, the message says that too. The screen is kept on until an hour after the last shot or key press.
 
 ## Shooting spots and modes
 
@@ -170,6 +176,12 @@ Anything that ends a game or deletes something takes a second press. The game's 
 
 ## Players and records
 
+**Fix the last shot (`J`, or on the monitor under Manage → Play):** remove a shot that wasn't one, or give it to whoever took it. Records follow;
+the score of a game it was part of doesn't change.
+
+**Backups:** each time the app starts, the records are copied to `data/backups/` if anything has changed. The last 10 copies are kept. To go back to one,
+stop the app, copy it over `data/snapshot.db`, and start again. They are on the same disk, so copy one to another place now and then.
+
 When you start Snapshot it asks who's shooting: pick someone from the team's roster, or create a player of your own. `W` brings that screen back. The latest players come first,
 and once you've picked, a quick start offers free shoot, 60 seconds or a match. Shooting closes it and counts as free shoot. The full intro plays once per window; after that only the title.
 Roster players use their picture and number in the game and the match intro. To load or refresh the roster, put pictures named like `jane-doe.png` in a folder and run
@@ -285,6 +297,8 @@ press **set it from this picture** (also with the filter off). The fit is kept i
 | `game/goalie.js`, `rig.js`, `assets/` | The goalie: animation, skeleton, models |
 | `game/main.js` | Game loop and stats |
 | `game/rink.js` | Arena: stands, net and lights |
+| `game/check.js` | The pre-game check and its test shot |
+| `game/awake.js` | Keeps the screen on while someone plays |
 | `game/pace.js` | Lowers the resolution when the computer can't keep up, and raises it again |
 | `game/boards.js`, `ice.js`, `crowd.js` | Boards and glass; ice and its reflections; fans. Edit `SPONSORS` in `boards.js` to change the boards; sponsors' pictures are in `game/assets/sponsors/` |
 | `game/match.js`, `plans.js` | Rules of the matches; the weekly practice plan |
