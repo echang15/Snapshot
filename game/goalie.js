@@ -7,7 +7,7 @@ import { skeleton, gloveOut, blockerOut, gloveTurn, SEWN } from './rig.js';
 
 const FILES = ['padLeft', 'padRight', 'skateLeft', 'skateRight', 'glove', 'blocker', 'stick', 'blade', 'mask', 'pants', 'collar', 'jersey'];
 const SKULL = new THREE.Vector3(0, -0.046, -0.025); // where the skull sits on the spine, from the middle of the mask
-const PAD = [0.90, 0.85, 0.92], THIGH = 1.24;
+const PAD = [0.98, 0.96, 0.96], THIGH = 0.94, WAIST = [0.92, 0.96, 0.94], GLOVE = 0.90, COLLAR = [0.95, 0.84, 0.95];
 const UP = new THREE.Vector3(0, 1, 0), vec = (a) => new THREE.Vector3(...a);
 
 /** Skin lets light through: it carries on past the shadow edge, redder as it goes. */
@@ -55,18 +55,19 @@ export class Goalie {
       if (FILES[i] === 'jersey') { g.jersey = scene; g.group.add(scene); }
       else for (const node of [...scene.children]) { g.part[node.name] = node; g.group.add(node); }
     });
-    // His pads are modelled a little big and his thighs a little thin. SIZE in sim.js has the same proportions.
+    // Adult NHL proportions: 11" pads wider than thighs, trim pants, regulation catching glove, low-profile neck guard. SIZE in sim.js matches.
     for (const side of ['Left', 'Right']) { g.part['pad' + side].scale.set(...PAD); g.part['thigh' + side].scale.set(THIGH, 1, THIGH); }
+    g.part.waist.scale.set(...WAIST); g.part.glove.scale.setScalar(GLOVE); g.part.collar.scale.set(...COLLAR);
     // The head is modelled with a neck fixed to it, which the teammate uses. The goalie's moves by itself.
     const stiff = g.part.mask.getObjectByName('goalieNeck'), neck = stiff.clone(); stiff.visible = false; neck.visible = true;
     neck.geometry = stiff.geometry.clone().translate(-SKULL.x, -SKULL.y, -SKULL.z).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -0.10, -0.02).normalize(), new THREE.Vector3(0, -1, 0)));
     g.part.neck = neck; g.group.add(neck);
-    // Remember how each jersey bone lay in the pose the jersey was sewn in.
+    // Remember how each jersey bone lay in the exact pose jersey.glb was sewn in.
     g.jersey.updateMatrixWorld(true);
     const rest = g.bones(skeleton({ ...poseAt(null, { x: 0, gloveY: 0, blockerY: 0 }, 0), ...SEWN }));
     g.rest = Object.entries(rest).map(([name, [a, b]]) => {
-      const bone = g.part[name];
-      return { name, bone, a: vec(a), dir: vec(b).sub(vec(a)).normalize(), inverseParent: bone.parent.matrixWorld.clone().invert(), world: bone.matrixWorld.clone() };
+      const bone = g.part[name], d = vec(b).sub(vec(a));
+      return { name, bone, a: vec(a), len: d.length(), dir: d.normalize(), inverseParent: bone.parent.matrixWorld.clone().invert(), world: bone.matrixWorld.clone() };
     });
     return g;
   }
@@ -142,7 +143,7 @@ export class Goalie {
       const under = this.contact[s < 0 ? 0 : 1];
       under.position.set((toe.x + top.x * bLeg) / (1 + bLeg), 0.002, 0.02 + zOff * 0.5); under.scale.set(0.70 + 0.75 * bLeg, 0.95, 1);
       const hipPos = vec(leg.hip), kneePos = vec(leg.knee); hipPos.y += kneePump; kneePos.z += zOff * 0.4;
-      this.span(P['thigh' + side], hipPos, kneePos, 0.21);
+      this.span(P['thigh' + side], hipPos, kneePos, 0.26);
     }
     P.waist.position.set(k.hip[0], k.hip[1] - 0.01 + kneePump, k.hip[2] + 0.015);
 
@@ -170,10 +171,11 @@ export class Goalie {
     const now = this.bones(k);
     for (const r of this.rest) {
       const [a, e] = now[r.name].map(vec); if (r.name !== 'torso') a.y += breath * 0.5 + kneePump * 0.4;
-      const turn = new THREE.Quaternion().setFromUnitVectors(r.dir, e.sub(a).normalize());
+      const seg = e.sub(a), len = seg.length(), turn = new THREE.Quaternion().setFromUnitVectors(r.dir, seg.divideScalar(len));
       if (r.name === 'torso') turn.multiply(new THREE.Quaternion().setFromAxisAngle(r.dir, m.twist));
       const move = new THREE.Matrix4().makeRotationFromQuaternion(turn).setPosition(a).multiply(new THREE.Matrix4().makeTranslation(r.a.clone().negate()));
       move.multiply(r.world).premultiply(r.inverseParent).decompose(r.bone.position, r.bone.quaternion, r.bone.scale);
+      if (r.name === 'torso') r.bone.scale.y *= len / r.len;
     }
   }
 

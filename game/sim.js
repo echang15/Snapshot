@@ -180,27 +180,27 @@ export function makeShot(place, x, y, speed, from) {
 
 // Poses are 2D joints (x right, y up) in the goalie's plane, relative to his centre.
 // He catches with his left hand, which is on the shooter's right.
-// Sized as a 6 ft 1 in goalie crouched in his stance: about 1.4 m to the top of the mask, his pads reaching mid-thigh.
+// Sized as a 6 ft 1 in goalie crouched in his stance: ~1.43 m to the top of the mask, adult pads to mid-thigh, elbows tucked.
 export const READY = {
-  head: [0, 1.235], neck: [0, 1.05], hip: [0, 0.74],
-  lPadTop: [-0.19, 0.57], lPadToe: [-0.31, 0.13],
-  rPadTop: [0.19, 0.57], rPadToe: [0.31, 0.13],
-  blocker: [-0.51, 0.70], glove: [0.57, 0.68],
+  head: [0, 1.275], neck: [0, 1.11], hip: [0, 0.75],
+  lPadTop: [-0.185, 0.65], lPadToe: [-0.30, 0.13],
+  rPadTop: [0.185, 0.65], rPadToe: [0.30, 0.13],
+  blocker: [-0.43, 0.74], glove: [0.47, 0.80],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
 const BUTTERFLY = {
-  head: [0, 1.08], neck: [0, 0.87], hip: [0, 0.52],
-  lPadTop: [-0.09, 0.155], lPadToe: [-0.60, 0.128],
-  rPadTop: [0.09, 0.155], rPadToe: [0.60, 0.128],
-  blocker: [-0.51, 0.54], glove: [0.55, 0.62],
+  head: [0, 1.065], neck: [0, 0.90], hip: [0, 0.54],
+  lPadTop: [-0.10, 0.165], lPadToe: [-0.65, 0.14],
+  rPadTop: [0.10, 0.165], rPadToe: [0.65, 0.14],
+  blocker: [-0.44, 0.56], glove: [0.47, 0.65],
   bladeA: [-0.18, 0.045], bladeB: [0.17, 0.045],
 };
 // Other ways to go down, as changes to the butterfly for a puck on his left (the shooter's right).
 // kick: that leg shoots out along the ice. half: only that knee drops, so he can push off the other leg.
 const DOWN = {
   butterfly: {},
-  kick: { rPadTop: [0.09, 0.165], rPadToe: [0.74, 0.155], lPadTop: [-0.07, 0.165], lPadToe: [-0.58, 0.12], hip: [-0.02, 0.53], neck: [0.03, 0.88], head: [0.06, 1.08] },
-  half: { rPadTop: [0.11, 0.165], rPadToe: [0.62, 0.128], lPadTop: [-0.15, 0.47], lPadToe: [-0.25, 0.13], hip: [0, 0.60], neck: [0.03, 0.95], head: [0.05, 1.155] },
+  kick: { rPadTop: [0.11, 0.17], rPadToe: [0.76, 0.16], lPadTop: [-0.09, 0.17], lPadToe: [-0.62, 0.135], hip: [-0.02, 0.55], neck: [0.03, 0.91], head: [0.06, 1.075] },
+  half: { rPadTop: [0.11, 0.17], rPadToe: [0.65, 0.14], lPadTop: [-0.16, 0.54], lPadToe: [-0.26, 0.13], hip: [0, 0.62], neck: [0.03, 0.98], head: [0.05, 1.145] },
 };
 const flip = { rPadTop: 'lPadTop', rPadToe: 'lPadToe', lPadTop: 'rPadTop', lPadToe: 'rPadToe' };
 /** Where he ends up when he drops in a given style toward side s (1: shooter's right). */
@@ -209,7 +209,7 @@ function downPose(style, s) {
   for (const [k, [x, y]] of Object.entries(DOWN[style] || {})) pose[s < 0 ? flip[k] || k : k] = [x * s, y];
   return pose;
 }
-export const SIZE = { head: 0.112, torso: 0.185, hips: 0.15, thigh: 0.145, shoulder: 0.095, arm: 0.072, skate: 0.045, pad: 0.126, glove: 0.165, blocker: 0.10, blockerHalf: 0.10, blade: 0.042, paddle: 0.036, shaft: 0.015 };
+export const SIZE = { head: 0.112, torso: 0.19, hips: 0.142, thigh: 0.118, shoulder: 0.095, arm: 0.072, skate: 0.045, pad: 0.137, glove: 0.150, blocker: 0.10, blockerHalf: 0.10, blade: 0.042, paddle: 0.036, shaft: 0.015 };
 
 export const STICK = 0.80; // blade to blocker hand, m
 

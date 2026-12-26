@@ -75,7 +75,7 @@ function reacting(pose, kind, t) {
     };
     liftPad('lPadTop', 'lPadToe', uL); liftPad('rPadTop', 'rPadToe', uR);
     const shiftX = (leadLeft ? -1 : 1) * 0.048 * Math.sin(u1 * Math.PI) * (1 - u2);
-    for (const [k, y] of [['hip', 0.74], ['neck', 1.05], ['head', 1.235]]) p[k] = [p[k][0] + shiftX * (k === 'hip' ? 1 : 0.7), p[k][1] + (y - pose[k][1]) * uBody];
+    for (const k of ['hip', 'neck', 'head']) p[k] = [p[k][0] + shiftX * (k === 'hip' ? 1 : 0.7), p[k][1] + (READY[k][1] - pose[k][1]) * uBody];
     p.downL = (pose.downL ?? pose.butterfly) * (1 - uL);
     p.downR = (pose.downR ?? pose.butterfly) * (1 - uR);
     p.butterfly = pose.butterfly * (1 - uBody);

@@ -774,8 +774,8 @@ def pants():
     def rumple(p):
         return 0.006 * np.sin(p[..., 1] * 60 + 9 * np.sin(p[..., 0] * 22 + 2) + 5 * np.sin(p[..., 2] * 17))
 
-    thigh = lambda p: tube(p, (0, -0.10, 0), (0, 0.11, 0), 0.118, 0.122) + rumple(p) * 0.7
-    waist = lambda p: join(ball(p, (0, 0.0, -0.040), (0.255, 0.145, 0.130)), ball(p, (0, 0.10, -0.040), (0.215, 0.10, 0.105)), 0.05) + rumple(p)
+    thigh = lambda p: tube(p, (0, -0.10, 0), (0, 0.11, 0), 0.110, 0.114) + rumple(p) * 0.7
+    waist = lambda p: join(ball(p, (0, 0.0, -0.040), (0.235, 0.140, 0.125)), ball(p, (0, 0.10, -0.040), (0.205, 0.10, 0.105)), 0.05) + rumple(p)
     out = [combine("waist", [surface("waistNylon", waist, (-0.32, -0.19, -0.23), (0.32, 0.24, 0.20), 0.007, m, c, 14000)])]
     for n in ("thighLeft", "thighRight"):
         out.append(combine(n, [surface(n + "Nylon", thigh, (-0.17, -0.25, -0.17), (0.17, 0.28, 0.17), 0.007, m, c, 9000)]))
@@ -815,10 +815,11 @@ def hang(name, body, gone, held, lo, hi):
 def jersey():
     neck, hip = np.array(RIG["neck"]), np.array(RIG["hip"])
     arms = [(RIG[h], s) for h, s in (("blocker", -1), ("glove", 1))]
-    mid, HEM = (neck + hip) / 2, 0.215
+    mid, HEM = (neck + hip) / 2, 0.225
 
     def body(p, grow=0.0):
-        d = join(ball(p, mid + [0, 0.085, 0.015], (0.205, 0.195, 0.130)), ball(p, mid + [0, -0.125, -0.060], (0.272, 0.23, 0.155)), 0.06)
+        # Broad athletic chest protector tapering into a trim goalie waist (not wider at the hem than the chest).
+        d = join(ball(p, mid + [0, 0.095, 0.015], (0.228, 0.205, 0.135)), ball(p, mid + [0, -0.130, -0.055], (0.242, 0.225, 0.145)), 0.06)
         for a, s in arms:
             d = join(d, ball(p, np.array(a["shoulder"]) + [s * 0.0, 0.012, 0.005], (0.092, 0.080, 0.090)), 0.05)
             d = join(d, tube(p, a["shoulder"], a["elbow"], 0.070, 0.062), 0.03)
@@ -826,7 +827,7 @@ def jersey():
             d = join(d, tube(p, e, e + (w - e) * 0.80, 0.060, 0.050), 0.02)
         return join(d, tube(p, neck - [0, 0.03, 0.02], neck + [0, 0.10, 0.02], 0.062), 0.04) - grow
 
-    lo, hi = (-0.74, 0.44, -0.42), (0.78, 1.27, 0.26)
+    lo, hi = (-0.74, 0.44, -0.42), (0.78, 1.32, 0.28)
     def gone(p):
         out = (p[:, 1] < mid[1] - HEM) | ((p[:, 1] > neck[1] + 0.052 + 0.10 * (-p[:, 2])) & (np.abs(p[:, 0]) < 0.17))
         for a, s in arms:
@@ -909,7 +910,7 @@ def collar():
     """Knit collar and neck guard. Built around the neck joint; moves with the chest."""
     ring = [(0.128 * np.cos(t), 0.040 + 0.012 * np.cos(2 * t) - 0.030 * max(0, np.sin(t)) , -0.012 + 0.098 * np.sin(t)) for t in np.linspace(0, 2 * np.pi, 40)]
     knit = lambda p: path(p, ring, 0.0105)
-    guard = lambda p: join(ball(p, (0, 0.035, -0.015), (0.112, 0.060, 0.088)), tube(p, (0, 0.03, -0.02), (0, 0.13, 0.0), 0.070, 0.062), 0.02)
+    guard = lambda p: join(ball(p, (0, 0.032, -0.015), (0.108, 0.055, 0.085)), tube(p, (0, 0.03, -0.02), (0, 0.105, 0.0), 0.068, 0.060), 0.02)
     lo, hi = (-0.16, -0.05, -0.14), (0.16, 0.21, 0.12)
     c = Sheet(-0.16, 0.16, -0.05, 0.21, 512, (18, 19, 23), 0.8)
     for i in range(9):  # quilted neck guard
